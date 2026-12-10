@@ -52,6 +52,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from api.grounding import data_numbers, ungrounded
 from api.chat import CATEGORY_ORDER, CrawlData, ai_configured, ai_model
 from config import settings
 from db.models import AiReview, Crawl, Page, AI_REVIEW_STATUS_READY, AI_REVIEW_STATUS_UNAVAILABLE
@@ -556,8 +557,13 @@ def validate_review(raw, d, packed: str = "") -> tuple[dict, int]:
     digest is regenerated from the validated findings, and a roadmap step that is a
     fragment is dropped."""
     in_crawl = _url_checker(d)
+    # Numbers must come from the digest too, not only URLs: a finding whose
+    # title, evidence or business impact states a figure the digest does not
+    # hold is a hallucination and is dropped. (fix / why_it_matters may carry
+    # general advice such as "120 to 155 characters", so they are not checked.)
+    nums = data_numbers(packed) if packed else None
     cleaned = {"summary": _text(raw.get("summary"), 1500) if isinstance(raw, dict) else "",
-               "findings": [], "roadmap": []}
+               "findings": [], "roadmap": [], "dropped_numbers": []}
     dropped = 0
     if not isinstance(raw, dict):
         return cleaned, dropped
@@ -586,6 +592,12 @@ def validate_review(raw, d, packed: str = "") -> tuple[dict, int]:
         if any(not in_crawl(u) for u in mentioned):
             dropped += 1
             continue
+        if nums is not None:
+            bad = [n for v in (title, ev_fact, impact) for n in ungrounded(v, nums)]
+            if bad:
+                dropped += 1
+                cleaned["dropped_numbers"].append({"title": title, "numbers": sorted(set(bad))})
+                continue
         cleaned["findings"].append({"title": title, "evidence_url": ev_url, "evidence_fact": ev_fact,
                                     "business_impact": impact, "why_it_matters": why, "fix": fix,
                                     "priority": prio})
@@ -594,9 +606,11 @@ def validate_review(raw, d, packed: str = "") -> tuple[dict, int]:
             continue
         action = _text(step.get("action"), 300)
         why_first = _text(step.get("why_first"), 300)
+        if nums is not None and (ungrounded(action, nums) or ungrounded(why_first, nums)):
+            continue
         if action and not _is_digest_fragment(action, packed) and not _is_digest_fragment(why_first, packed):
             cleaned["roadmap"].append({"action": action, "why_first": why_first})
-    if _is_digest_fragment(cleaned["summary"], packed):
+    if _is_digest_fragment(cleaned["summary"], packed) or (nums is not None and ungrounded(cleaned["summary"], nums)):
         cleaned["summary"] = _synthesize_summary(cleaned["findings"])
     return cleaned, dropped
 
@@ -662,6 +676,7 @@ def review_payload(row: AiReview) -> dict:
             "summary": row.summary or "", "findings": review.get("findings", []),
             "roadmap": review.get("roadmap", []),
             "dropped_unverified": review.get("dropped_unverified", 0),
+            "dropped_numbers": review.get("dropped_numbers", []),
             "prompt_chars": row.prompt_chars, "error": row.error,
             "created_at": row.created_at.isoformat() if row.created_at else None}
 

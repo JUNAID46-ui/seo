@@ -191,7 +191,7 @@ export default function CrawlView({ id }) {
   const st = s?.stats || {};
   const statusbar = <>
     <span><i className={`dot ${status || ''}`} />{status || 'loading'}</span>
-    {s && <><span>{plural(s.totals.crawled, 'URL')} crawled</span><span>{s.totals.indexable} indexable</span><span>{plural(data.issues.length, 'problem')}</span><span>{plural(data.causes.length, 'root cause')}</span>
+    {s && <><span>{plural(s.totals.pages ?? s.totals.crawled, 'URL')} crawled</span><span>{s.totals.indexable} indexable</span><span>{plural(data.issues.length, 'problem')}</span><span>{plural(data.causes.length, 'root cause')}</span>
       <span>Platform {s.site.cms || 'unknown'}</span>{s.diff && <span>vs #{s.diff.previous_crawl}: {s.diff.fixed.length} fixed, {s.diff.new.length} new</span>}</>}
   </>;
 
@@ -289,8 +289,8 @@ function Overview({ data, go }) {
         <b className="ink">Browser crawl.</b> The HTML of this site is an empty shell, so every page was rendered in Chromium before analysis. Raw HTML findings are in the Rendering module.</div>}
       <div className="cells">
         {cell('Health score', st.health ?? '-', undefined, <small> /100</small>, `health-cell tone-${healthTone(st.health)}`)}
-        {cell('URLs crawled', t.crawled, '')}
-        {cell('Indexable', t.indexable, 'indexable:yes', <small> {Math.round((100 * t.indexable) / Math.max(1, t.crawled))}%</small>)}
+        {cell('URLs crawled', t.pages ?? t.crawled, '')}
+        {cell('Indexable', t.indexable, 'indexable:yes', <small> {Math.round((100 * t.indexable) / Math.max(1, t.pages ?? t.crawled))}%</small>)}
         {cell('4xx', cls[2].n, 'status:4xx')}
         {cell('5xx and timeouts', cls[3].n, 'status:5xx')}
         {cell('Redirects', cls[1].n, 'status:3xx')}

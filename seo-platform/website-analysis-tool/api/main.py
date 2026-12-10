@@ -936,7 +936,7 @@ def crawl_summary(crawl_id: int, s: Session = Depends(db)):
         "totals": {
             "crawled": cnt(Page.source == "crawl"),
             "pages": cnt(Page.source.in_(INTERNAL_PAGE_SOURCES)),
-            "indexable": cnt(Page.indexable.is_(True)),
+            "indexable": cnt(Page.source.in_(INTERNAL_PAGE_SOURCES), Page.indexable.is_(True)),
             "redirects": cnt(Page.source.in_(INTERNAL_PAGE_SOURCES), Page.status.between(300, 399)),
             "errors": cnt(Page.source.in_(INTERNAL_PAGE_SOURCES), or_(Page.status >= 400, Page.status == 0)),
             "sitemap": s.scalar(select(func.count(func.distinct(SitemapUrl.url))).where(SitemapUrl.crawl_id == crawl_id)),

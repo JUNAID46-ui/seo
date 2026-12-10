@@ -101,7 +101,8 @@ export default function AiReview({ id, origin, openUrl }) {
                 </div>
               </div>
             ))}
-            {review.dropped_unverified > 0 && <div className="chat-note">{review.dropped_unverified} finding{review.dropped_unverified > 1 ? 's' : ''} the AI suggested could not be verified against this crawl and {review.dropped_unverified > 1 ? 'were' : 'was'} left out.</div>}
+            {review.dropped_unverified > 0 && <div className="chat-note">{review.dropped_unverified} finding{review.dropped_unverified > 1 ? 's' : ''} the AI suggested could not be verified against this crawl and {review.dropped_unverified > 1 ? 'were' : 'was'} left out.
+              {(review.dropped_numbers || []).length > 0 && <> Numbers not found in the crawl data: {review.dropped_numbers.map((d) => `${d.title} (${d.numbers.join(', ')})`).join('; ')}.</>}</div>}
             {review.created_at && <div className="faint" style={{ fontSize: 11.5 }}>Reviewed {new Date(review.created_at).toLocaleString()} · {review.prompt_chars} characters of audit data sent to the model</div>}
           </>
         )}

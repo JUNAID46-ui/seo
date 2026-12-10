@@ -806,7 +806,11 @@ async def crawl_site(crawl_id: int) -> dict:
             except httpx.HTTPError:
                 probes["soft404"] = None
             probes["variants"] = []
-            for v in dict.fromkeys(f"{sch}://{w}{host}/" for sch in ("http", "https") for w in ("", "www.")):
+            # No www. variant for an IP or localhost: "www.127.0.0.1" is not a
+            # host, and probing it only produces a DNS failure.
+            _hn = (urlsplit(f"//{host}").hostname or "").strip("[]")
+            _www = ("",) if _hn == "localhost" or re.fullmatch(r"[\d.]+|[0-9a-f:]+", _hn or "x", re.I) else ("", "www.")
+            for v in dict.fromkeys(f"{sch}://{w}{host}/" for sch in ("http", "https") for w in _www):
                 probes["variants"].append(await probe_host_variant(client, v))
 
     # JS rendering comparison (outside the httpx client)

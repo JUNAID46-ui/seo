@@ -82,7 +82,7 @@ ol.steps { margin: 0; padding-left: 5mm; } ol.steps li { margin-bottom: 1mm; }
   <div>
     <div class="figures">
       <div><span class="label">Health score</span><b>{{ health if health is not none else "n/a" }}<span class="of"> / 100</span></b></div>
-      <div><span class="label">URLs crawled</span><b>{{ totals.crawled }}</b></div>
+      <div><span class="label">URLs crawled</span><b>{{ totals.pages }}</b></div>
       <div><span class="label">Problems found</span><b>{{ issues|length }}</b></div>
       <div><span class="label">Root causes</span><b>{{ causes|length }}</b></div>
     </div>
@@ -94,7 +94,7 @@ ol.steps { margin: 0; padding-left: 5mm; } ol.steps li { margin-bottom: 1mm; }
 <section class="section">
   <h2>Summary</h2>
   <p style="font-size:10.5pt;color:var(--ink);max-width:165mm">
-    We crawled {{ totals.crawled }} URLs on {{ site.domain }}. {{ totals.indexable }} of them can appear in Google.
+    We crawled {{ totals.pages }} URLs on {{ site.domain }}. {{ totals.indexable }} of them can appear in Google.
     We found {{ issues|length }} problems, and they trace back to {{ causes|length }} underlying causes.
     {% if top %}The {{ top|length }} causes below account for {{ top_solves }} of the {{ issues|length }} problems, and most of them are fixed in one place.{% endif %}
     {% if counts.get("Critical") %}{{ counts["Critical"] }} problem{{ "s" if counts["Critical"] != 1 }} need{{ "s" if counts["Critical"] == 1 }} attention this week.{% endif %}
@@ -114,7 +114,7 @@ ol.steps { margin: 0; padding-left: 5mm; } ol.steps li { margin-bottom: 1mm; }
     <div>
       <h3>Site at a glance</h3>
       <table>
-        <tr><td>URLs crawled</td><td class="n">{{ totals.crawled }}</td></tr>
+        <tr><td>URLs crawled</td><td class="n">{{ totals.pages }}</td></tr>
         <tr><td>Indexable pages</td><td class="n">{{ totals.indexable }}</td></tr>
         <tr><td>Errors (4xx, 5xx, timeouts)</td><td class="n">{{ totals.errors }}</td></tr>
         <tr><td>Redirecting URLs</td><td class="n">{{ totals.redirects }}</td></tr>

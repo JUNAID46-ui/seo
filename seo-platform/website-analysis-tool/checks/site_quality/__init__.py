@@ -127,7 +127,7 @@ def _img_broken(c: Ctx, transport=None):
     total = len(on_pages)
     checked = len(results)
     if bad:
-        title = f"{n(len(bad), 'image returns', 'images return')} an error or do not load ({len(bad)} of {checked} checked)"
+        title = f"{n(len(bad), 'image returns', 'images return')} an error or {'does' if len(bad) == 1 else 'do'} not load ({len(bad)} of {checked} checked)"
         detail = f"{len(bad)} of {checked} unique images probed across the site failed to load. Visitors see a broken image icon instead of the product or photo, and the page looks unfinished."
     else:
         title = f"{n(len(unchecked), 'image could', 'images could')} not be checked, the image host did not respond ({len(unchecked)} of {total} unchecked)"

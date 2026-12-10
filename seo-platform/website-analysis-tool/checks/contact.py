@@ -11,6 +11,7 @@ is a real number, so it is never flagged on a non-UK site; a UK site
 keeps exactly the validation it had before. Each check is independent:
 one failing never stops the others.
 """
+import ipaddress
 import re
 from collections import Counter
 from urllib.parse import urlsplit
@@ -94,9 +95,17 @@ def _site_domain(c: Ctx) -> str:
     return bare_host(host)
 
 
+def _no_port(host: str) -> str:
+    if host.startswith("["):  # IPv6 literal "[::1]:8080"
+        return host[1:].split("]")[0]
+    h, sep, port = host.rpartition(":")
+    return h if sep and port.isdigit() and ":" not in h else host
+
+
 def _is_own(domain: str, site: str) -> bool:
-    domain = bare_host(domain)
-    return bool(domain) and (domain == site or (site and domain.endswith("." + site)))
+    # The site is stored as its netloc; an email domain never has a port.
+    domain, site = _no_port(bare_host(domain)), _no_port(site or "")
+    return bool(domain) and (domain == site or (bool(site) and domain.endswith("." + site)))
 
 
 def _nap_phones(c: Ctx):
@@ -195,8 +204,24 @@ def _main_phone_display(c: Ctx) -> str | None:
     return pool.most_common(1)[0][0] if pool else key[1]
 
 
+def _has_real_domain(site: str) -> bool:
+    """False for a site on a bare IP or localhost: there is no domain an
+    email address could belong to, so "belongs to another domain" would
+    flag every address."""
+    host = _no_port(site)
+    if host == "localhost" or host.endswith(".localhost"):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        return bool(host)
+
+
 def _foreign_emails(c: Ctx):
     site = _site_domain(c)
+    if not _has_real_domain(site):
+        return
     found = {}
     for p in c.html:
         nap = p.get("nap") or {}

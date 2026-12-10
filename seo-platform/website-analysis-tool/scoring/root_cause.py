@@ -681,7 +681,7 @@ class Engine:
         # would summarise as "0 images".
         broken = ev.get("broken", len(rows)) + ev.get("unchecked", 0)
         self.add(key="broken-images", title="Images fail to load",
-                 summary=f"{n(broken, 'image')} on the site return an error or do not load at all.",
+                 summary=f"{n(broken, 'image')} on the site {'returns an error or does' if broken == 1 else 'return an error or do'} not load at all.",
                  mechanism="Image files are usually lost when media is deleted during a migration or a redesign, or when a page is copied from another site and keeps the old image paths.",
                  fix_steps=["Re-upload the missing files to the same paths, or update the image URLs to files that exist.",
                             "Check the media library for files deleted by mistake, and search the database for the old paths."],

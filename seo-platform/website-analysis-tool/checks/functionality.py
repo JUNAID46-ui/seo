@@ -41,9 +41,19 @@ def _site_domain(c: Ctx) -> str:
     return bare_host(host)
 
 
+def _no_port(host: str) -> str:
+    if host.startswith("["):  # IPv6 literal "[::1]:8080"
+        return host.split("]")[0] + "]"
+    h, sep, port = host.rpartition(":")
+    return h if sep and port.isdigit() and ":" not in h else host
+
+
 def _is_own(domain: str, site: str) -> bool:
-    domain = bare_host(domain)
-    return bool(domain) and (domain == site or (site and domain.endswith("." + site)))
+    # Compare host names only: the site is stored as its netloc, so a site
+    # crawled on a port ("shop.example:8080") must still own an action
+    # URL on that host, whatever port the action names.
+    domain, site = _no_port(bare_host(domain)), _no_port(site or "")
+    return bool(domain) and (domain == site or (bool(site) and domain.endswith("." + site)))
 
 
 def _action_host(action: str) -> str:

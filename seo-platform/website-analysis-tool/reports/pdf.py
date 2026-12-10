@@ -77,7 +77,12 @@ def report_data(s, crawl_id: int) -> dict:
     top = causes[:5]
     explained = {k for rc in causes for k in rc.issue_keys}
     totals = {
-        "crawled": cnt(Page.source == "crawl"), "indexable": cnt(Page.indexable.is_(True)),
+        # "pages" is every internal URL fetched (found by links or only in the
+        # sitemap); headline numbers use it so "X of them can appear in Google"
+        # and the error/redirect rows all describe the same set of URLs.
+        # "crawled" stays the link-found subset.
+        "crawled": cnt(Page.source == "crawl"), "pages": cnt(Page.source.in_(INTERNAL_PAGE_SOURCES)),
+        "indexable": cnt(Page.source.in_(INTERNAL_PAGE_SOURCES), Page.indexable.is_(True)),
         "errors": cnt(Page.source.in_(INTERNAL_PAGE_SOURCES), or_(Page.status >= 400, Page.status == 0)),
         "redirects": cnt(Page.source.in_(INTERNAL_PAGE_SOURCES), Page.status.between(300, 399)),
         "sitemap": s.scalar(select(func.count(func.distinct(SitemapUrl.url))).where(SitemapUrl.crawl_id == crawl_id)),

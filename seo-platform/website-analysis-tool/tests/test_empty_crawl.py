@@ -283,7 +283,7 @@ def test_report_data_for_empty_crawl(done_empty_crawl):
     maker, cid = done_empty_crawl
     s = maker()
     data = report_data(s, cid)
-    assert data["totals"] == {"crawled": 0, "indexable": 0, "errors": 0, "redirects": 0, "sitemap": 0}
+    assert data["totals"] == {"crawled": 0, "pages": 0, "indexable": 0, "errors": 0, "redirects": 0, "sitemap": 0}
     assert data["health"] == 69
     assert [i.key for i in data["issues"]] == ["crawl-coverage", "sitemap-missing"]
     assert data["causes"] == []

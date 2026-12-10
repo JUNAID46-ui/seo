@@ -58,6 +58,7 @@ class AiChatController extends Controller
         $result = AiDocumentParser::parse($message, $doc);
         $source = 'rule';
         $llmFailed = false;
+        $llmError = null;
 
         if ($llm->isConfigured()) {
             $llmPatch = $llm->completePatch($message, $doc, $retrieval['items'], $researchFacts);
@@ -72,6 +73,7 @@ class AiChatController extends Controller
                 $this->composeDesignIfNeeded($result['patch'], $message, $doc);
             } else {
                 $llmFailed = true;
+                $llmError = $llm->lastError();
             }
         }
 
@@ -84,7 +86,10 @@ class AiChatController extends Controller
         if ($source === 'rule' && ! $llm->isConfigured()) {
             $result['reply'] .= "\n\n".self::KEY_NOT_SET_NOTICE;
         } elseif ($source === 'rule' && $llmFailed) {
-            $result['reply'] .= "\n\nAI (".$llm->providerLabel().") ne is baar jawab nahi diya, is liye built-in parser use ho raha hai.";
+            $why = $llmError;
+            $result['reply'] .= "\n\nAI (".$llm->providerLabel().") ne is baar jawab nahi diya"
+                .($why ? " (wajah: {$why})" : '').", is liye built-in parser use ho raha hai.";
+            $result['ai_error'] = $why;
         }
         if (($retrieval['mode'] ?? 'none') === 'none' && ($retrieval['total_indexed'] ?? 0) === 0) {
             $result['reply'] .= "\n\nRAG index khaali hai — design retrieval ke liye `php artisan rag:index` chalao (README dekhein).";
