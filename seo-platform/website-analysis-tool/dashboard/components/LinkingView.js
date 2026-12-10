@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { API, api } from '../lib/api';
+import { downloadFrom, shortUrl } from './ui';
 
 // Internal links, on demand only. Nothing runs when the crawl
 // finishes and nothing runs on page load: the analysis starts only
@@ -12,12 +13,6 @@ import { API, api } from '../lib/api';
 // /api/wat proxy, exactly like the spider download.
 const ANALYZE_TIMEOUT_MS = 600000; // a big crawl can take a while; the button shows Analyzing… meanwhile
 
-function shortUrl(u) {
-  try {
-    const p = new URL(u);
-    return (p.pathname || '/') + (p.search || '');
-  } catch { return u; }
-}
 
 export default function LinkingView({ id, done }) {
   const [status, setStatus] = useState(null); // {analyzed, summary} once loaded
@@ -55,26 +50,15 @@ export default function LinkingView({ id, done }) {
       const rec = await api(`/api/crawls/${id}/linking/recommendations?limit=100`);
       setRecs(rec.items);
       setRecsTotal(rec.total);
-    } catch (e) { setError(e.message); }
-    setRunning(false);
+    } catch (e) { setError(e.message); } finally { setRunning(false); }
   }
 
   async function download() {
     setPreparing(true);
     setError('');
     try {
-      const r = await fetch(`${API}/api/crawls/${id}/linking/export.xlsx`, { cache: 'no-store' });
-      if (!r.ok) {
-        const d = await r.json().catch(() => ({}));
-        throw new Error(d.detail || `Linking export failed (${r.status})`);
-      }
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(await r.blob());
-      a.download = `linking-crawl-${id}.xlsx`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-    } catch (e) { setError(e.message); }
-    setPreparing(false);
+      await downloadFrom(`${API}/api/crawls/${id}/linking/export.xlsx`, `linking-crawl-${id}.xlsx`, 'Linking export');
+    } catch (e) { setError(e.message); } finally { setPreparing(false); }
   }
 
   if (!done) {

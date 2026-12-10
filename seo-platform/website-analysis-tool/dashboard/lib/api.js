@@ -15,6 +15,22 @@ export const CHAT_TIMEOUT_MS = 70000;
 export const REVIEW_TIMEOUT_MS = 100000;
 export const REVIEW_LOAD_TIMEOUT_MS = 30000;
 
+// FastAPI sends `detail` as a string for HTTPException but as a list of
+// {loc, msg} objects for request validation (422). Showing the list raw
+// gave "[object Object]"; this turns either form into one readable line.
+export function errorText(detail) {
+  if (!detail) return '';
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    return detail.map((e) => {
+      if (typeof e === 'string') return e;
+      const field = Array.isArray(e?.loc) ? e.loc.filter((x) => x !== 'body' && x !== 'query').join('.') : '';
+      return field ? `${field}: ${e?.msg || 'invalid'}` : (e?.msg || JSON.stringify(e));
+    }).join('; ');
+  }
+  return detail.msg || JSON.stringify(detail);
+}
+
 // opts.timeout (ms) aborts the fetch when it fires; opts.signal lets the
 // caller cancel it (unmount, or a new question). An abort throws an Error
 // named AbortError: timedOut is set when the timeout fired, so callers can
@@ -33,7 +49,7 @@ export async function api(path, opts = {}) {
   try {
     const r = await fetch(API + path, { ...rest, signal: ctrl.signal, headers: { 'content-type': 'application/json', ...(rest.headers || {}) }, cache: 'no-store' });
     const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d.detail || `API error ${r.status}`);
+    if (!r.ok) throw new Error(errorText(d.detail) || `API error ${r.status}`);
     return d;
   } catch (e) {
     if (e?.name === 'AbortError') {

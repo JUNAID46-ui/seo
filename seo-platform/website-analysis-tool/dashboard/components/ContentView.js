@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { API, api } from '../lib/api';
+import { downloadFrom, shortUrl } from './ui';
 
 // Content export, on demand only. Nothing runs when the crawl
 // finishes and nothing runs on page load: the export starts only
@@ -12,12 +13,6 @@ import { API, api } from '../lib/api';
 // linking workbook.
 const EXPORT_TIMEOUT_MS = 600000; // a big crawl can take a while; the button shows Extracting… meanwhile
 
-function shortUrl(u) {
-  try {
-    const p = new URL(u);
-    return (p.pathname || '/') + (p.search || '');
-  } catch { return u; }
-}
 
 export default function ContentView({ id, done }) {
   const [status, setStatus] = useState(null); // {exported, summary} once loaded
@@ -55,26 +50,15 @@ export default function ContentView({ id, done }) {
       const p = await api(`/api/crawls/${id}/content-export/pages?limit=100`);
       setPages(p.items);
       setPagesTotal(p.total);
-    } catch (e) { setError(e.message); }
-    setRunning(false);
+    } catch (e) { setError(e.message); } finally { setRunning(false); }
   }
 
   async function download() {
     setPreparing(true);
     setError('');
     try {
-      const r = await fetch(`${API}/api/crawls/${id}/content-export/download`, { cache: 'no-store' });
-      if (!r.ok) {
-        const d = await r.json().catch(() => ({}));
-        throw new Error(d.detail || `Content export failed (${r.status})`);
-      }
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(await r.blob());
-      a.download = `content-export-crawl-${id}.zip`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-    } catch (e) { setError(e.message); }
-    setPreparing(false);
+      await downloadFrom(`${API}/api/crawls/${id}/content-export/download`, `content-export-crawl-${id}.zip`, 'Content export');
+    } catch (e) { setError(e.message); } finally { setPreparing(false); }
   }
 
   if (!done) {

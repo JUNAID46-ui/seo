@@ -1024,13 +1024,20 @@ def nap_listing(crawl_id: int, s: Session = Depends(db)):
     crawl): the response still carries the site side and says
     "not_fetched" — never a crash, never a made-up business."""
     from checks.context import load as load_ctx
+    from checks.contact import _main_phone_display
     from checks.nap_consistency import _site_nap
 
     c = _get(s, crawl_id)
     site = s.get(Site, c.site_id)
-    site_nap = _site_nap(load_ctx(s, crawl_id))
+    ctx = load_ctx(s, crawl_id)
+    site_nap = _site_nap(ctx)
+    # "phone" stays the 10 digit comparison key (what the NAP check
+    # matches on); "phone_display" is the same number as the site shows
+    # it, for people.
     site_side = {"name": site_nap.get("name") or "", "address": site_nap.get("address") or "",
-                 "phone": site_nap.get("phone") or "", "hours": site_nap.get("hours") or [],
+                 "phone": site_nap.get("phone") or "",
+                 "phone_display": _main_phone_display(ctx) or site_nap.get("phone") or "",
+                 "hours": site_nap.get("hours") or [],
                  "website": site.start_url or site.domain}
     row = s.get(NapListing, c.site_id)
     if row is None:

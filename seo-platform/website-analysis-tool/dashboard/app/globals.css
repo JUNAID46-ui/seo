@@ -45,6 +45,7 @@ kbd { white-space: nowrap; border: 1px solid var(--grid); border-bottom-width: 2
 .crumb select { height: 26px; font-size: 12.5px; padding: 0 6px; width: auto; }
 .palette-btn { margin-left: auto; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; min-width: 220px; border: 1px solid var(--grid); border-radius: 4px; background: var(--panel-2); color: var(--muted); cursor: pointer; }
 .palette-btn kbd { margin-left: auto; }
+.appbar-spacer { margin-left: auto; }
 .rail { background: var(--panel-2); border-right: 1px solid var(--grid); overflow-y: auto; padding: 8px 0; }
 .rail-group { padding: 6px 0 10px; }
 .rail-head { padding: 0 12px 4px; color: var(--faint); font-size: 11.5px; }
@@ -249,7 +250,7 @@ table.g td.wrap { white-space: normal; min-width: 260px; max-width: 520px; paddi
 .page-inner .notice { margin: 10px 0; }
 
 /* ---------- SEO Spider ---------- */
-.spider { display: grid; grid-template-rows: 40px auto minmax(0, 1fr) 24px; grid-template-columns: minmax(0, 1fr); height: 100vh; background: var(--bg); }
+.spider { display: grid; grid-template-rows: 40px auto minmax(0, 1fr) 24px; grid-template-columns: minmax(0, 1fr); height: 100vh; background: var(--panel); }
 .spider > .page { overflow: auto; }
 .sp-tabs { display: flex; overflow-x: auto; background: var(--panel-2); border-bottom: 1px solid var(--grid); scrollbar-width: thin; }
 .sp-tabs button { border: 0; border-right: 1px solid var(--grid-soft); background: none; padding: 0 11px; height: 30px; cursor: pointer; color: var(--muted); white-space: nowrap; font-size: 12.5px; border-bottom: 2px solid transparent; }
@@ -292,3 +293,36 @@ table.g td.wrap { white-space: normal; min-width: 260px; max-width: 520px; paddi
 .chat-input textarea:focus { outline: 0; border-color: var(--focus); }
 .chat-input .btn { align-self: stretch; padding: 0 16px; }
 @media (max-width: 700px) { .chat-log { padding: 10px; } .chat-msg, .chat-msg.user { max-width: 100%; } }
+
+/* ---------- Health, priority and state cues ---------- */
+/* Health: a number plus a thin meter, coloured by band (80+ good, 50+ fair,
+   below 50 poor), so a 20/100 site no longer looks the same as a 95/100 one. */
+.tone-good { --tone: var(--s2); } .tone-avg { --tone: var(--s4); } .tone-bad { --tone: var(--crit); }
+.health { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; color: var(--tone, var(--ink)); font-weight: 500; font-variant-numeric: tabular-nums; }
+.health .meter { display: inline-block; width: 36px; height: 4px; border-radius: 2px; background: var(--grid); overflow: hidden; }
+.health .meter i { display: block; height: 100%; background: var(--tone, var(--faint)); border-radius: 2px; }
+.cell.health-cell { box-shadow: inset 0 -3px 0 var(--tone, transparent); }
+.cell.health-cell .v { color: var(--tone, var(--ink)); }
+
+/* Category dots for Critical / Quick win / Strategic / Nice to have */
+.catdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; background: var(--faint); vertical-align: 0; }
+.catdot.cat-critical { background: var(--crit); } .catdot.cat-quick-win { background: var(--s2); }
+.catdot.cat-strategic { background: var(--s3); } .catdot.cat-nice-to-have { background: var(--faint); }
+
+/* Fixed-layout table: long text truncates instead of pushing numbers off-screen */
+table.g.fixed { table-layout: fixed; width: 100%; min-width: 0; }
+table.g.fixed td { max-width: none; }
+
+/* Grid that sizes to its rows instead of filling the pane */
+.gridwrap.fit { flex: 0 1 auto; max-height: 46vh; }
+.section-bar { gap: 10px; background: var(--panel-2); border-top: 1px solid var(--grid); }
+
+.filter-chip { min-height: 32px; background: var(--panel-2); }
+
+.empty-state { padding: 40px 24px; max-width: 520px; }
+.empty-state h2 { font-size: 16px; margin-bottom: 6px; }
+.empty-state p { margin-bottom: 14px; }
+
+/* Keyboard focus is visible on clickable cells and rows */
+.cell.link-cell:focus-visible, table.g tbody tr[role="button"]:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.rail a:focus-visible, .tree .leaf:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
