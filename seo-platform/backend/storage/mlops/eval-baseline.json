@@ -1,0 +1,151 @@
+{
+  "generated_at": "2026-11-29T20:06:28.857Z",
+  "mode": "offline — LLM parts skipped (no API key in eval); rule/keyword/statistical paths only",
+  "scores": {
+    "chatbot_patch_accuracy": 1,
+    "rag_precision_at_5": 1,
+    "rag_recall_at_5": 1,
+    "anomaly_precision": 1,
+    "anomaly_recall": 1
+  },
+  "baselines": {
+    "anomaly_precision": 0.7,
+    "anomaly_recall": 0.7,
+    "chatbot_patch_accuracy": 0.8,
+    "note": "Minimum acceptable scores. The eval harness fails (non-zero exit) when a score drops below its baseline. Baselines live in backend/storage/mlops/eval-baseline.json; this section mirrors them so the registry stays the single place to look.",
+    "rag_precision_at_5": 0.6,
+    "rag_recall_at_5": 0.6
+  },
+  "failures": [],
+  "pass": true,
+  "detail": {
+    "chatbot": {
+      "accuracy": 1,
+      "correct": 5,
+      "total": 5,
+      "details": [
+        {
+          "prompt": "Make an invoice for Acme, bill to Sara, items: Design 2 x $500",
+          "expected_category": "invoice",
+          "got_category": "invoice",
+          "pass": true
+        },
+        {
+          "prompt": "Make a company profile for Acme Studio",
+          "expected_category": "company",
+          "got_category": "company",
+          "pass": true
+        },
+        {
+          "prompt": "Make a website technical audit for Acme Studio",
+          "expected_category": "seo",
+          "got_category": "seo",
+          "pass": true
+        },
+        {
+          "prompt": "Make a social media report for Acme Studio",
+          "expected_category": "social_media",
+          "got_category": "social_media",
+          "pass": true
+        },
+        {
+          "prompt": "Make a business proposal for Acme Studio",
+          "expected_category": "proposal",
+          "got_category": "proposal",
+          "pass": true
+        }
+      ]
+    },
+    "rag": {
+      "precision_at_5": 1,
+      "recall_at_5": 1,
+      "details": [
+        {
+          "query": "modern minimal",
+          "expected": "des-modern-minimal",
+          "top5": [
+            "des-modern-minimal"
+          ],
+          "pass": true
+        },
+        {
+          "query": "bold poster",
+          "expected": "des-bold-poster",
+          "top5": [
+            "des-bold-poster"
+          ],
+          "pass": true
+        },
+        {
+          "query": "audit technical",
+          "expected": "des-audit-grid",
+          "top5": [
+            "des-audit-grid"
+          ],
+          "pass": true
+        },
+        {
+          "query": "social media",
+          "expected": "des-social-bright",
+          "top5": [
+            "des-social-bright"
+          ],
+          "pass": true
+        },
+        {
+          "query": "invoice clean",
+          "expected": "des-invoice-clean",
+          "top5": [
+            "des-invoice-clean"
+          ],
+          "pass": true
+        },
+        {
+          "query": "proposal navy",
+          "expected": "des-proposal-navy",
+          "top5": [
+            "des-proposal-navy"
+          ],
+          "pass": true
+        }
+      ]
+    },
+    "anomaly": {
+      "precision": 1,
+      "recall": 1,
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "details": [
+        {
+          "expected": [
+            9
+          ],
+          "found": [
+            9
+          ]
+        },
+        {
+          "expected": [
+            9
+          ],
+          "found": [
+            9
+          ]
+        },
+        {
+          "expected": [],
+          "found": []
+        },
+        {
+          "expected": [
+            11
+          ],
+          "found": [
+            11
+          ]
+        }
+      ]
+    }
+  }
+}

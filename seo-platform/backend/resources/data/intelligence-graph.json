@@ -1,0 +1,1740 @@
+{
+  "meta": {
+    "name": "AI Report Intelligence Engine — intelligence graph",
+    "version": "1.1.0",
+    "source": "Report_Intelligence_Graph.html (Johna, 2026-11-29)",
+    "notes": [
+      "N004 fans out through PARALLEL edges E004, E005, E011, so research, crawl and competitor branches run at the same time.",
+      "N005, N010 and N011 are optional. N012 is a MERGE node: it requires N008 and N009 and takes optional inputs only until a 600s soft deadline, so a slow branch never blocks the run.",
+      "E006 is a DEPENDENCY edge: website discovery needs confirmed domains, but no data is mapped through it.",
+      "E033 (REFERENCE) carries evidence ids to the report manifest; it passes no control.",
+      "E027 is conditional. N027 Human approval with E034/E035 covers reports that pass QA but still hold flagged or low confidence claims.",
+      "N028 Retry scheduler with E036/E037 covers transient errors; N026 keeps the recoverable ones. Fatal errors end the run as FAILED with partial artifacts kept.",
+      "Both loops (E031 max 2, E037 max 3) are declared FEEDBACK edges with limits. Any other cycle is rejected at registration.",
+      "Cancellation: valid from every non-terminal state. The HTML checker script additionally excludes FAILED from its generic-cancel check, but the spec text (\"Cancellation is valid from every non terminal state\") and the task contract treat FAILED as non-terminal, so FAILED -> CANCELLED is valid here.",
+      "Feedback re-run of a previously COMPLETED node (E031 targets N021, which completed before N022 failed) is an engine-internal loop step recorded as COMPLETED -> RETRYING -> READY; the HTML simulation does the same (N021 RETRYING, attempt 2 of 2). The declared state machine has no COMPLETED -> RETRYING transition, so the engine logs this as a feedback_rerun event, not a plain state-machine transition.",
+      "Outbox: every node state change is recorded in the run log and in an outbox event list {event, node_id, from, to, at} kept as data on the run result. A real queue table is out of scope for this step."
+    ]
+  },
+  "nodes": [
+    {
+      "id": "N001",
+      "name": "Business input",
+      "node_type": "INPUT",
+      "execution_type": "api.request",
+      "retry_policy": "0",
+      "timeout": "5s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Receives business name, URLs, location, configuration and user instructions.",
+      "input_schema": "AnalysisRequest",
+      "output_schema": "BusinessInput",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N002",
+      "name": "Business identity resolution",
+      "node_type": "AI",
+      "execution_type": "llm.structured_output",
+      "retry_policy": "3 attempts, exponential 2s to 30s",
+      "timeout": "120s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Resolves the exact business entity and separates it from similar names.",
+      "input_schema": "BusinessInput",
+      "output_schema": "BusinessIdentity {business_id, names[], confidence}",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N003",
+      "name": "Domain discovery",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "retry_policy": "2 attempts, linear 5s",
+      "timeout": "60s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "DNS, WHOIS and redirect checks to confirm owned domains.",
+      "input_schema": "BusinessIdentity",
+      "output_schema": "Domain[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N004",
+      "name": "Research planner",
+      "node_type": "AI",
+      "execution_type": "llm.structured_output",
+      "retry_policy": "3 attempts, exponential 2s to 30s",
+      "timeout": "120s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Builds the research plan and fans out the independent branches.",
+      "input_schema": "BusinessIdentity",
+      "output_schema": "ResearchPlan {branches[]}",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N005",
+      "name": "Company research",
+      "node_type": "AI",
+      "execution_type": "llm.structured_output",
+      "retry_policy": "3 attempts, exponential 2s to 30s",
+      "timeout": "120s",
+      "optional": true,
+      "added_in_version_1_1_0": false,
+      "description": "Collects external facts about the business from public sources. Optional branch.",
+      "input_schema": "ResearchPlan",
+      "output_schema": "BusinessFact[] + ResearchSource[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N006",
+      "name": "Website discovery",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "retry_policy": "2 attempts, linear 5s",
+      "timeout": "60s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Finds sitemaps, canonical host and the page inventory.",
+      "input_schema": "Domain[] + ResearchPlan",
+      "output_schema": "SiteInventory",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N007",
+      "name": "Website crawler",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "retry_policy": "2 attempts, linear 5s",
+      "timeout": "900s per crawl",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Crawls pages through the existing Website Analysis Tool.",
+      "input_schema": "SiteInventory",
+      "output_schema": "CrawlResult {pages[], status_codes, html_refs}",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N008",
+      "name": "Technical SEO analysis",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "retry_policy": "2 attempts, linear 5s",
+      "timeout": "60s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Rule based checks: indexability, titles, canonicals, speed, schema presence.",
+      "input_schema": "CrawlResult",
+      "output_schema": "TechFinding[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N009",
+      "name": "Content analysis",
+      "node_type": "AI",
+      "execution_type": "llm.structured_output",
+      "retry_policy": "3 attempts, exponential 2s to 30s",
+      "timeout": "120s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Topic coverage, search intent match and service page quality.",
+      "input_schema": "CrawlResult",
+      "output_schema": "ContentFinding[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N010",
+      "name": "Competitor discovery",
+      "node_type": "AI",
+      "execution_type": "llm.structured_output",
+      "retry_policy": "3 attempts, exponential 2s to 30s",
+      "timeout": "120s",
+      "optional": true,
+      "added_in_version_1_1_0": false,
+      "description": "Finds likely competitors from search results and location. Optional branch.",
+      "input_schema": "ResearchPlan",
+      "output_schema": "Competitor[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N011",
+      "name": "Competitor analysis",
+      "node_type": "AI",
+      "execution_type": "llm.structured_output",
+      "retry_policy": "3 attempts, exponential 2s to 30s",
+      "timeout": "120s",
+      "optional": true,
+      "added_in_version_1_1_0": false,
+      "description": "Compares competitors on content, keywords and authority. Optional branch.",
+      "input_schema": "Competitor[]",
+      "output_schema": "CompetitorInsight[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N012",
+      "name": "Data normalization",
+      "node_type": "MERGE",
+      "execution_type": "barrier.join",
+      "retry_policy": "0",
+      "timeout": "600s soft deadline for optional inputs",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Join node. Waits for required N008 and N009. Takes N005 and N011 if they finish before the soft deadline.",
+      "input_schema": "TechFinding[] + ContentFinding[] + optional inputs",
+      "output_schema": "NormalizedDataset",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N013",
+      "name": "Evidence extraction",
+      "node_type": "AI",
+      "execution_type": "llm.structured_output",
+      "retry_policy": "3 attempts, exponential 2s to 30s",
+      "timeout": "120s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Extracts claim and evidence pairs, each with a source URL.",
+      "input_schema": "NormalizedDataset",
+      "output_schema": "Claim[] + Evidence[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N014",
+      "name": "Evidence verification",
+      "node_type": "VALIDATION",
+      "execution_type": "deterministic.rules",
+      "retry_policy": "0",
+      "timeout": "30s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Cross checks evidence, detects conflicts, sets verification_status and confidence.",
+      "input_schema": "Claim[] + Evidence[]",
+      "output_schema": "VerifiedEvidence[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N015",
+      "name": "Evidence storage",
+      "node_type": "DATA",
+      "execution_type": "db.transaction",
+      "retry_policy": "5 attempts, exponential 1s to 16s",
+      "timeout": "10s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Persists the evidence graph with provenance.",
+      "input_schema": "VerifiedEvidence[]",
+      "output_schema": "evidence_ids[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N016",
+      "name": "Intelligence analysis",
+      "node_type": "AI",
+      "execution_type": "llm.structured_output",
+      "retry_policy": "3 attempts, exponential 2s to 30s",
+      "timeout": "120s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Turns verified evidence into findings.",
+      "input_schema": "evidence_ids[]",
+      "output_schema": "Finding[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N017",
+      "name": "Root cause analysis",
+      "node_type": "AI",
+      "execution_type": "llm.structured_output",
+      "retry_policy": "3 attempts, exponential 2s to 30s",
+      "timeout": "120s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Traverses the root cause graph; marks causes confirmed or inferred.",
+      "input_schema": "Finding[]",
+      "output_schema": "RootCause[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N018",
+      "name": "Recommendation generation",
+      "node_type": "AI",
+      "execution_type": "llm.structured_output",
+      "retry_policy": "3 attempts, exponential 2s to 30s",
+      "timeout": "120s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Creates recommendations, each linked to findings and evidence.",
+      "input_schema": "Finding[] + RootCause[]",
+      "output_schema": "Recommendation[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N019",
+      "name": "Priority scoring",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "retry_policy": "2 attempts, linear 5s",
+      "timeout": "60s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Deterministic score from impact, urgency, confidence, effort and dependencies.",
+      "input_schema": "Recommendation[]",
+      "output_schema": "RankedRecommendation[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N020",
+      "name": "Report data composition",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "retry_policy": "2 attempts, linear 5s",
+      "timeout": "60s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Builds the report manifest: sections, chart datasets, evidence references.",
+      "input_schema": "RankedRecommendation[] + evidence_ids[]",
+      "output_schema": "ReportManifest",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N021",
+      "name": "Design engine adapter",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "retry_policy": "2 attempts, linear 5s",
+      "timeout": "60s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Validates the manifest, maps sections to existing PDF Design Engine components, picks approved template, applies brand.",
+      "input_schema": "ReportManifest",
+      "output_schema": "DesignJob",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N022",
+      "name": "PDF rendering",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "retry_policy": "2 attempts, linear 5s",
+      "timeout": "180s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Calls the existing Paperform Document Studio engine. Not rebuilt.",
+      "input_schema": "DesignJob",
+      "output_schema": "artifact_id",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N023",
+      "name": "Report quality assurance",
+      "node_type": "VALIDATION",
+      "execution_type": "deterministic.rules",
+      "retry_policy": "0",
+      "timeout": "30s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Checks layout, missing sections, chart data and unsupported claims.",
+      "input_schema": "artifact_id + ReportManifest",
+      "output_schema": "QAResult {pass, issues[], min_confidence}",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N027",
+      "name": "Human approval",
+      "node_type": "HUMAN_APPROVAL",
+      "execution_type": "approval.wait",
+      "retry_policy": "0",
+      "timeout": "72h, then CANCELLED",
+      "optional": false,
+      "added_in_version_1_1_0": true,
+      "description": "Pauses when QA passes but flagged claims or low confidence remain.",
+      "input_schema": "QAResult",
+      "output_schema": "ApprovalDecision",
+      "version": "1.1.0"
+    },
+    {
+      "id": "N024",
+      "name": "Report publishing",
+      "node_type": "OUTPUT",
+      "execution_type": "publisher",
+      "retry_policy": "3 attempts, exponential",
+      "timeout": "60s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Publishes PDF and JSON. Only verified claims are labelled verified.",
+      "input_schema": "artifact_id",
+      "output_schema": "PublishedReport",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N028",
+      "name": "Retry scheduler",
+      "node_type": "RETRY",
+      "execution_type": "scheduler.delay",
+      "retry_policy": "0",
+      "timeout": "backoff window",
+      "optional": false,
+      "added_in_version_1_1_0": true,
+      "description": "Schedules a backoff retry of only the failed node (shown for N014).",
+      "input_schema": "ErrorClass",
+      "output_schema": "RetryTicket",
+      "version": "1.1.0"
+    },
+    {
+      "id": "N025",
+      "name": "Error classification",
+      "node_type": "ERROR",
+      "execution_type": "classifier.rules",
+      "retry_policy": "0",
+      "timeout": "5s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Classifies a failure as transient, recoverable or fatal. Fatal ends the run as FAILED with partial artifacts kept.",
+      "input_schema": "NodeFailure",
+      "output_schema": "ErrorClass",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N026",
+      "name": "Targeted recovery",
+      "node_type": "DECISION",
+      "execution_type": "rules.router",
+      "retry_policy": "0",
+      "timeout": "5s",
+      "optional": false,
+      "added_in_version_1_1_0": false,
+      "description": "Picks the smallest repair: re-map a section, drop an optional chart, re-render.",
+      "input_schema": "ErrorClass or QAResult",
+      "output_schema": "RepairPlan",
+      "version": "1.0.0"
+    }
+  ],
+  "edges": [
+    {
+      "id": "E001",
+      "source": "N001",
+      "target": "N002",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E002",
+      "source": "N002",
+      "target": "N003",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E003",
+      "source": "N002",
+      "target": "N004",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E004",
+      "source": "N004",
+      "target": "N005",
+      "edge_type": "PARALLEL",
+      "condition": "plan includes company research",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E005",
+      "source": "N004",
+      "target": "N006",
+      "edge_type": "PARALLEL",
+      "condition": "source COMPLETED",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E006",
+      "source": "N003",
+      "target": "N006",
+      "edge_type": "DEPENDENCY",
+      "condition": "domains confirmed",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E007",
+      "source": "N006",
+      "target": "N007",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E008",
+      "source": "N005",
+      "target": "N012",
+      "edge_type": "MERGE",
+      "condition": "optional input",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E009",
+      "source": "N007",
+      "target": "N008",
+      "edge_type": "PARALLEL",
+      "condition": "source COMPLETED",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E010",
+      "source": "N007",
+      "target": "N009",
+      "edge_type": "PARALLEL",
+      "condition": "source COMPLETED",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E011",
+      "source": "N004",
+      "target": "N010",
+      "edge_type": "PARALLEL",
+      "condition": "plan includes competitors",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E012",
+      "source": "N010",
+      "target": "N011",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E013",
+      "source": "N008",
+      "target": "N012",
+      "edge_type": "MERGE",
+      "condition": "required input",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E014",
+      "source": "N009",
+      "target": "N012",
+      "edge_type": "MERGE",
+      "condition": "required input",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E015",
+      "source": "N011",
+      "target": "N012",
+      "edge_type": "MERGE",
+      "condition": "optional input",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E016",
+      "source": "N012",
+      "target": "N013",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E017",
+      "source": "N013",
+      "target": "N014",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E018",
+      "source": "N014",
+      "target": "N015",
+      "edge_type": "DATA",
+      "condition": "verification_status = verified or partial",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E019",
+      "source": "N015",
+      "target": "N016",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E020",
+      "source": "N016",
+      "target": "N017",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E021",
+      "source": "N017",
+      "target": "N018",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E022",
+      "source": "N018",
+      "target": "N019",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E023",
+      "source": "N019",
+      "target": "N020",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E024",
+      "source": "N020",
+      "target": "N021",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E025",
+      "source": "N021",
+      "target": "N022",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E026",
+      "source": "N022",
+      "target": "N023",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E027",
+      "source": "N023",
+      "target": "N024",
+      "edge_type": "CONDITIONAL",
+      "condition": "QA pass and min_confidence ≥ 0.8",
+      "execution_rule": "on_condition_true"
+    },
+    {
+      "id": "E028",
+      "source": "N014",
+      "target": "N025",
+      "edge_type": "ERROR",
+      "condition": "verification failed",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "E029",
+      "source": "N022",
+      "target": "N025",
+      "edge_type": "ERROR",
+      "condition": "rendering failed",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "E030",
+      "source": "N023",
+      "target": "N026",
+      "edge_type": "CONDITIONAL",
+      "condition": "QA failed",
+      "execution_rule": "on_condition_true"
+    },
+    {
+      "id": "E031",
+      "source": "N026",
+      "target": "N021",
+      "edge_type": "FEEDBACK",
+      "condition": "repair plan targets rendering; max 2 attempts",
+      "execution_rule": "loop_with_limit"
+    },
+    {
+      "id": "E032",
+      "source": "N025",
+      "target": "N026",
+      "edge_type": "CONDITIONAL",
+      "condition": "error class = recoverable",
+      "execution_rule": "on_condition_true"
+    },
+    {
+      "id": "E033",
+      "source": "N015",
+      "target": "N020",
+      "edge_type": "REFERENCE",
+      "condition": "evidence ids for report citations",
+      "execution_rule": "none (no control)"
+    },
+    {
+      "id": "E034",
+      "source": "N023",
+      "target": "N027",
+      "edge_type": "CONDITIONAL",
+      "condition": "QA pass but flagged claims or min_confidence < 0.8",
+      "execution_rule": "on_condition_true"
+    },
+    {
+      "id": "E035",
+      "source": "N027",
+      "target": "N024",
+      "edge_type": "APPROVAL",
+      "condition": "approved by authorised operator",
+      "execution_rule": "on_approval"
+    },
+    {
+      "id": "E036",
+      "source": "N025",
+      "target": "N028",
+      "edge_type": "CONDITIONAL",
+      "condition": "error class = transient",
+      "execution_rule": "on_condition_true"
+    },
+    {
+      "id": "E037",
+      "source": "N028",
+      "target": "N014",
+      "edge_type": "FEEDBACK",
+      "condition": "retry failed node; max 3 attempts",
+      "execution_rule": "loop_with_limit"
+    }
+  ],
+  "states": {
+    "states": [
+      "PENDING",
+      "READY",
+      "RUNNING",
+      "COMPLETED",
+      "FAILED",
+      "RETRYING",
+      "BLOCKED",
+      "SKIPPED",
+      "CANCELLED",
+      "WAITING_FOR_APPROVAL"
+    ],
+    "terminal": [
+      "COMPLETED",
+      "SKIPPED",
+      "CANCELLED"
+    ],
+    "cancellation": "valid from every non-terminal state",
+    "transitions": [
+      {
+        "from": "PENDING",
+        "to": "READY",
+        "when": "all required dependencies completed"
+      },
+      {
+        "from": "PENDING",
+        "to": "BLOCKED",
+        "when": "a required upstream node is failing or waiting"
+      },
+      {
+        "from": "BLOCKED",
+        "to": "READY",
+        "when": "upstream recovered"
+      },
+      {
+        "from": "PENDING",
+        "to": "SKIPPED",
+        "when": "incoming condition false, or optional deadline passed"
+      },
+      {
+        "from": "READY",
+        "to": "RUNNING",
+        "when": "worker takes the lease (idempotency key checked)"
+      },
+      {
+        "from": "RUNNING",
+        "to": "COMPLETED",
+        "when": "output passes output_schema"
+      },
+      {
+        "from": "RUNNING",
+        "to": "FAILED",
+        "when": "error or timeout"
+      },
+      {
+        "from": "RUNNING",
+        "to": "WAITING_FOR_APPROVAL",
+        "when": "human approval node reached"
+      },
+      {
+        "from": "WAITING_FOR_APPROVAL",
+        "to": "COMPLETED",
+        "when": "approved"
+      },
+      {
+        "from": "WAITING_FOR_APPROVAL",
+        "to": "CANCELLED",
+        "when": "rejected or expired after 72h"
+      },
+      {
+        "from": "FAILED",
+        "to": "RETRYING",
+        "when": "attempts below max"
+      },
+      {
+        "from": "RETRYING",
+        "to": "READY",
+        "when": "backoff elapsed"
+      },
+      {
+        "from": "RUNNING",
+        "to": "CANCELLED",
+        "when": "run cancelled by operator"
+      }
+    ]
+  },
+  "knowledge_graph": {
+    "entities": [
+      {
+        "type": "Business",
+        "group": "Identity",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "Brand",
+        "group": "Identity",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "Industry",
+        "group": "Market",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "Location",
+        "group": "Market",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "SocialProfile",
+        "group": "Identity",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "Competitor",
+        "group": "Market",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "Domain",
+        "group": "Identity",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "Website",
+        "group": "Identity",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "WebsitePage",
+        "group": "Identity",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "Keyword",
+        "group": "Market",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "SearchIntent",
+        "group": "Market",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "Service",
+        "group": "Market",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "Product",
+        "group": "Market",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "BusinessFact",
+        "group": "Research",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "ResearchSource",
+        "group": "Research",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "Evidence",
+        "group": "Research",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "Finding",
+        "group": "Intelligence",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "RootCause",
+        "group": "Intelligence",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "Recommendation",
+        "group": "Intelligence",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      {
+        "type": "Report",
+        "group": "Intelligence",
+        "key_fields": [
+          "id",
+          "tenant_id",
+          "business_id",
+          "created_at",
+          "updated_at"
+        ]
+      }
+    ],
+    "relationships": [
+      {
+        "source": "Business",
+        "target": "Domain",
+        "relationship": "BUSINESS_OWNS_DOMAIN",
+        "label": "owns",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Domain",
+        "target": "Website",
+        "relationship": "DOMAIN_POINTS_TO_WEBSITE",
+        "label": "points to",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Website",
+        "target": "WebsitePage",
+        "relationship": "WEBSITE_CONTAINS_PAGE",
+        "label": "contains",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Business",
+        "target": "Service",
+        "relationship": "BUSINESS_OFFERS_SERVICE",
+        "label": "offers",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Business",
+        "target": "Location",
+        "relationship": "BUSINESS_SERVES_LOCATION",
+        "label": "serves",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Business",
+        "target": "Industry",
+        "relationship": "BUSINESS_OPERATES_IN_INDUSTRY",
+        "label": "operates in",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Business",
+        "target": "SocialProfile",
+        "relationship": "BUSINESS_HAS_SOCIAL_PROFILE",
+        "label": "has profile",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Business",
+        "target": "Competitor",
+        "relationship": "BUSINESS_COMPETES_WITH",
+        "label": "competes with",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "WebsitePage",
+        "target": "Keyword",
+        "relationship": "PAGE_TARGETS_KEYWORD",
+        "label": "targets",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "WebsitePage",
+        "target": "SearchIntent",
+        "relationship": "PAGE_MATCHES_SEARCH_INTENT",
+        "label": "matches",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "WebsitePage",
+        "target": "Service",
+        "relationship": "PAGE_DESCRIBES_SERVICE",
+        "label": "describes",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "ResearchSource",
+        "target": "BusinessFact",
+        "relationship": "SOURCE_SUPPORTS_FACT",
+        "label": "supports",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Evidence",
+        "target": "Finding",
+        "relationship": "EVIDENCE_SUPPORTS_FINDING",
+        "label": "supports",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Finding",
+        "target": "WebsitePage",
+        "relationship": "FINDING_AFFECTS_PAGE",
+        "label": "affects",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Finding",
+        "target": "RootCause",
+        "relationship": "FINDING_HAS_ROOT_CAUSE",
+        "label": "has cause",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "RootCause",
+        "target": "Finding",
+        "relationship": "ROOT_CAUSE_EXPLAINS_FINDING",
+        "label": "explains",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Recommendation",
+        "target": "Finding",
+        "relationship": "RECOMMENDATION_RESOLVES_FINDING",
+        "label": "resolves",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Recommendation",
+        "target": "Recommendation",
+        "relationship": "RECOMMENDATION_DEPENDS_ON",
+        "label": "depends on",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Report",
+        "target": "Finding",
+        "relationship": "REPORT_CONTAINS_FINDING",
+        "label": "contains",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Report",
+        "target": "Recommendation",
+        "relationship": "REPORT_CONTAINS_RECOMMENDATION",
+        "label": "contains",
+        "added_in_refinement": false,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Business",
+        "target": "Brand",
+        "relationship": "BUSINESS_HAS_BRAND",
+        "label": "has brand",
+        "added_in_refinement": true,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Business",
+        "target": "Product",
+        "relationship": "BUSINESS_SELLS_PRODUCT",
+        "label": "sells",
+        "added_in_refinement": true,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "BusinessFact",
+        "target": "Business",
+        "relationship": "FACT_DESCRIBES_BUSINESS",
+        "label": "describes",
+        "added_in_refinement": true,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Evidence",
+        "target": "ResearchSource",
+        "relationship": "EVIDENCE_EXTRACTED_FROM",
+        "label": "extracted from",
+        "added_in_refinement": true,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      },
+      {
+        "source": "Keyword",
+        "target": "SearchIntent",
+        "relationship": "KEYWORD_HAS_INTENT",
+        "label": "has intent",
+        "added_in_refinement": true,
+        "provenance_fields": [
+          "source_id",
+          "evidence_id",
+          "created_by_node",
+          "analysis_id"
+        ],
+        "timestamp_fields": [
+          "observed_at",
+          "valid_from",
+          "valid_to",
+          "created_at"
+        ],
+        "cycles_allowed": true
+      }
+    ]
+  },
+  "evidence_graph": {
+    "rule": "A claim is published as verified only with at least one independent SUPPORTS at confidence 0.8 or higher and no unresolved CONTRADICTS.",
+    "relations": [
+      "SUPPORTS",
+      "CONTRADICTS",
+      "SUPERSEDES",
+      "DUPLICATES",
+      "EXTRACTED_FROM",
+      "REFERENCES",
+      "DERIVED_FROM"
+    ],
+    "min_support_confidence": 0.8,
+    "supersedes_resolves_contradiction": true,
+    "duplicates_counted_once": true,
+    "node_fields": {
+      "claim": [
+        "claim_id",
+        "verification_status"
+      ],
+      "evidence": [
+        "evidence_id",
+        "source_id",
+        "business_id",
+        "claim_id",
+        "source_url",
+        "extracted_value",
+        "extraction_timestamp",
+        "verification_status",
+        "confidence",
+        "freshness",
+        "verification_method"
+      ]
+    },
+    "sample": {
+      "claims": [
+        {
+          "id": "C01",
+          "text": "Founded in 2012",
+          "verification_status": "VERIFIED"
+        },
+        {
+          "id": "C02",
+          "text": "14 years in business",
+          "verification_status": "VERIFIED",
+          "derived_from": "C01"
+        }
+      ],
+      "evidence": [
+        {
+          "id": "EV01",
+          "source_id": "S01",
+          "claim_id": "C01",
+          "source_url": "https://example.com/about",
+          "extracted_value": "2012",
+          "verification_status": "verified",
+          "confidence": 0.86,
+          "freshness": "fresh (12 days)",
+          "verification_method": "text match + entity check"
+        },
+        {
+          "id": "EV02",
+          "source_id": "S02",
+          "claim_id": "C01",
+          "source_url": "https://directory.example/biz",
+          "extracted_value": "2015",
+          "verification_status": "superseded",
+          "confidence": 0.41,
+          "freshness": "stale (3 years)",
+          "verification_method": "listing scrape"
+        },
+        {
+          "id": "EV03",
+          "source_id": "S03",
+          "claim_id": "C01",
+          "source_url": "https://registry.example/123",
+          "extracted_value": "2012",
+          "verification_status": "verified",
+          "confidence": 0.97,
+          "freshness": "fresh (30 days)",
+          "verification_method": "authoritative registry lookup"
+        },
+        {
+          "id": "EV04",
+          "source_id": "S01",
+          "claim_id": "C01",
+          "source_url": "https://example.com/",
+          "extracted_value": "2012",
+          "verification_status": "duplicate",
+          "confidence": 0.86,
+          "freshness": "fresh (12 days)",
+          "verification_method": "text match"
+        }
+      ],
+      "links": [
+        {
+          "source": "C01",
+          "target": "EV01",
+          "relation": "SUPPORTS"
+        },
+        {
+          "source": "C01",
+          "target": "EV03",
+          "relation": "SUPPORTS"
+        },
+        {
+          "source": "EV02",
+          "target": "C01",
+          "relation": "CONTRADICTS"
+        },
+        {
+          "source": "EV03",
+          "target": "EV02",
+          "relation": "SUPERSEDES"
+        },
+        {
+          "source": "EV04",
+          "target": "EV01",
+          "relation": "DUPLICATES"
+        },
+        {
+          "source": "C02",
+          "target": "C01",
+          "relation": "DERIVED_FROM"
+        }
+      ]
+    }
+  },
+  "root_cause_graph": {
+    "rule": "A root cause is CONFIRMED only with a rule match plus direct evidence and confidence >= 0.85; otherwise it is INFERRED. Shared connectivity alone never confirms a cause.",
+    "confirmed_threshold": 0.85,
+    "sample": {
+      "finding": "MISSING_TITLE",
+      "pages": [
+        "PAGE_01",
+        "PAGE_02",
+        "PAGE_03"
+      ],
+      "template": "SERVICE_TEMPLATE",
+      "component": "PAGE_METADATA",
+      "rule_match": "3 of 3 pages with MISSING_TITLE use SERVICE_TEMPLATE; 0 of 14 other pages have it",
+      "inferred": {
+        "confidence": 0.62,
+        "direct_evidence": false,
+        "status": "INFERRED",
+        "wording": "Likely cause, not yet confirmed"
+      },
+      "confirmed": {
+        "confidence": 0.91,
+        "direct_evidence": "template config file shows an empty title field",
+        "status": "CONFIRMED",
+        "wording": "Cause: template metadata configuration"
+      }
+    }
+  },
+  "recommendation_graph": {
+    "formula": "score = 0.35 * impact + 0.25 * urgency + 0.25 * evidence confidence + 0.15 * (1 - effort)",
+    "weights": {
+      "impact": 0.35,
+      "urgency": 0.25,
+      "confidence": 0.25,
+      "effort": 0.15
+    },
+    "ordering": "Topological sort over DEPENDS_ON only; ties broken by score descending. SUPPORTS and CONTRIBUTES_TO never block.",
+    "sample": [
+      {
+        "id": "R001",
+        "title": "FIX_INDEXABILITY",
+        "impact": 0.9,
+        "urgency": 0.9,
+        "confidence": 0.92,
+        "effort": 0.3,
+        "resolves": "F1",
+        "finding": "Pages blocked by noindex"
+      },
+      {
+        "id": "R002",
+        "title": "IMPROVE_INTERNAL_LINKING",
+        "impact": 0.7,
+        "urgency": 0.6,
+        "confidence": 0.85,
+        "effort": 0.4,
+        "resolves": "F2",
+        "finding": "Orphan service pages"
+      },
+      {
+        "id": "R003",
+        "title": "IMPROVE_SERVICE_PAGE_CONTENT",
+        "impact": 0.8,
+        "urgency": 0.5,
+        "confidence": 0.78,
+        "effort": 0.7,
+        "resolves": "F3",
+        "finding": "Thin service content"
+      },
+      {
+        "id": "R004",
+        "title": "IMPLEMENT_SCHEMA",
+        "impact": 0.5,
+        "urgency": 0.4,
+        "confidence": 0.9,
+        "effort": 0.3,
+        "resolves": "F4",
+        "finding": "No structured data"
+      },
+      {
+        "id": "R005",
+        "title": "MEASURE_SEARCH_PERFORMANCE",
+        "impact": 0.6,
+        "urgency": 0.5,
+        "confidence": 0.95,
+        "effort": 0.2,
+        "resolves": "F5",
+        "finding": "No tracking baseline"
+      }
+    ]
+  }
+}

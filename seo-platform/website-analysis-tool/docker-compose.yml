@@ -1,0 +1,162 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: wat
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (generate one with openssl rand -hex 32)}"
+      POSTGRES_DB: wat
+    volumes:
+    - pgdata:/var/lib/postgresql/data
+    # Tamper-proofing: read-only root filesystem. Postgres writes its data
+    # to the pgdata volume, its socket/pid to /var/run/postgresql and temp
+    # files to /tmp, so those two paths are writable tmpfs mounts. cap_drop
+    # is deliberately NOT set here: the official postgres entrypoint runs
+    # as root first and chowns the data dir + drops to the postgres user
+    # (needs CAP_CHOWN / CAP_SETUID / CAP_SETGID), so dropping ALL would
+    # break startup. Same reason no security_opt is set on this service.
+    read_only: true
+    tmpfs:
+    - /tmp:size=64m,noexec,nosuid,nodev
+    - /var/run/postgresql:size=10m,noexec,nosuid,nodev
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - pg_isready -U wat
+      interval: 5s
+      retries: 10
+  redis:
+    image: redis:7
+    # Tamper-proofing: read-only root filesystem. Redis keeps no volume in
+    # this compose (data is already ephemeral), so /data is a small tmpfs
+    # in case persistence is ever enabled; /tmp covers temp files. No
+    # cap_drop / security_opt here: the redis entrypoint chowns /data and
+    # drops to the redis user with gosu, which needs CAP_CHOWN/SETUID/SETGID.
+    # With cap_drop ALL the entrypoint died with
+    # "chown: changing ownership of '.': Operation not permitted" and the
+    # container exited (1), so the worker could not reach Redis.
+    read_only: true
+    tmpfs:
+    - /tmp:size=64m,noexec,nosuid,nodev
+    - /data:size=64m,noexec,nosuid,nodev
+  api:
+    build: .
+    command: sh -c "alembic upgrade head && uvicorn api.main:app --host 0.0.0.0 --port
+      8000"
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://wat:${POSTGRES_PASSWORD}@postgres:5432/wat
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: http://localhost:3000
+      PAPERFORM_URL: http://paperform-api
+      # Tamper-proofing: Python must not try to write __pycache__ into the
+      # read-only image (harmless if it does, but noisy); HOME points at
+      # the /tmp tmpfs so any per-user cache Chromium/fontconfig wants
+      # lands there instead of the read-only /root.
+      PYTHONDONTWRITEBYTECODE: "1"
+      HOME: /tmp
+    # Tamper-proofing: read-only root filesystem. Audit (see README
+    # "Tamper-proofing"): the API writes no files at runtime — CSV/PDF
+    # reports are built in memory (api/main.py:1357,1369,1409;
+    # reports/tasks.py:7 StringIO; reports/pdf.py:149 returns bytes) and
+    # all state goes to Postgres/Redis. The only writable paths it needs
+    # are /tmp (Playwright Chromium temp profile + shared memory, since
+    # --disable-dev-shm-usage is passed at crawler/engine.py:378 and
+    # reports/pdf.py:131) and the bytecode cache it no longer writes.
+    # Chromium runs with --no-sandbox already, so NO cap is needed:
+    # CAP_SYS_ADMIN was verified unnecessary, none is added.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+    - /tmp:size=512m,noexec,nosuid,nodev
+    ports:
+    - 8000:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+  worker:
+    build: .
+    command: celery -A worker.tasks worker -l info --concurrency 2
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://wat:${POSTGRES_PASSWORD}@postgres:5432/wat
+      REDIS_URL: redis://redis:6379/0
+      PAPERFORM_URL: http://paperform-api
+      PYTHONDONTWRITEBYTECODE: "1"
+      HOME: /tmp
+    # Tamper-proofing: same as api — the worker writes no files (all crawl
+    # state is Postgres/Redis rows, worker/tasks.py has no file writes);
+    # /tmp is for the Playwright Chromium temp profile used by
+    # crawler/engine.py:378 (--no-sandbox, so no cap needed).
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+    - /tmp:size=512m,noexec,nosuid,nodev
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+  # P3-11 (round 35): Celery beat — runs the daily cleanup_old_crawls
+  # schedule (03:00 UTC, beat_schedule in worker/tasks.py). Same env and
+  # dependencies as the worker; the task itself no-ops while
+  # RETENTION_DAYS is 0, so this service is harmless with the default config.
+  wat-beat:
+    build: .
+    command: celery -A worker.tasks beat -l info
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://wat:${POSTGRES_PASSWORD}@postgres:5432/wat
+      REDIS_URL: redis://redis:6379/0
+      PAPERFORM_URL: http://paperform-api
+      PYTHONDONTWRITEBYTECODE: "1"
+      HOME: /tmp
+    # Tamper-proofing: same as worker (beat only talks to Postgres/Redis).
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+    - /tmp:size=512m,noexec,nosuid,nodev
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+  dashboard:
+    build:
+      context: ./dashboard
+      args:
+        # NEXT_PUBLIC_* is inlined at BUILD time by Next.js; `environment:`
+        # below does NOT reach the build, so the URL must be passed as a
+        # build arg too, or the dashboard keeps calling the default
+        # http://localhost:8000 and shows "Failed to fetch".
+        NEXT_PUBLIC_API_URL: http://localhost:8000
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+      # Server-side only: the dashboard proxy (app/api/wat/[...path]/route.js)
+      # adds this token to WAT API calls. Never NEXT_PUBLIC_* — the token
+      # must never ship to browser JavaScript. Compose fails fast when it
+      # is unset; the API itself answers 503 in that case.
+      WAT_API_URL: http://api:8000
+      WAT_API_TOKEN: "${WAT_API_TOKEN:?Set WAT_API_TOKEN in .env (generate one with openssl rand -hex 32)}"
+    # Tamper-proofing: read-only root filesystem. The dashboard is a Next.js
+    # standalone server (dashboard/Dockerfile: `node server.js`); it writes
+    # nothing at runtime except the Next.js cache under .next/cache and
+    # /tmp. All fetches use cache: 'no-store' (dashboard/lib/api.js:34),
+    # so the cache tmpfs is a safety net, not a data store. No cap needed:
+    # plain node on port 3000.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+    - /tmp:size=64m,noexec,nosuid,nodev
+    - /app/.next/cache:size=128m,noexec,nosuid,nodev
+    ports:
+    - 3000:3000
+    depends_on:
+    - api
+volumes:
+  pgdata: null

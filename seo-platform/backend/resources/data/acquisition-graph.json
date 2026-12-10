@@ -1,0 +1,1450 @@
+{
+  "meta": {
+    "name": "Multi-Source Business Intelligence Data Acquisition Engine — acquisition graph",
+    "version": "1.0.0",
+    "source": "workspace/paperform/acquisition-spec.md (Johna, 2026-11-29, sections 1-23)",
+    "notes": [
+      "Canonical registry for G_ACQUISITION: 26 nodes, 57 edges. The JS mirror frontend/src/lib/acquisitionEngine.js embeds an identical snapshot; test-acquisition-graph.mjs asserts identity with this file.",
+      "N003 fans out the independent source branches in parallel; N017 is the MERGE join. N017 requires identity (N002) plus at least one successful source branch.",
+      "N007 (website crawl) is optional-but-preferred: its failure degrades the run to partial, never fails it. All other source branches are optional: their failure skips only that branch.",
+      "Failure edges (kind=failure) and fallback edges (kind=fallback) carry no forward control for topological ordering; only control/conditional edges do. N025/N026 are driven by the failure handler.",
+      "Workflow edges (execution control) and knowledge-graph edges (facts, spec section 20) are separate systems and are never mixed: this file declares execution edges only.",
+      "No API keys are stored here or anywhere in this engine. Key-gated sources report status needs_key and are never faked.",
+      "Spec sections 18 (cost/quota), 19 (freshness per data type), 21 (API) and 22 (dashboard) are not implemented in this step: the registry records cost_mode/quota/freshness metadata per adapter so those engines can be built on it, but no cost/quota/freshness engine, API route or dashboard is claimed here."
+    ]
+  },
+  "nodes": [
+    {
+      "id": "N001",
+      "name": "BUSINESS_INPUT_NODE",
+      "node_type": "INPUT",
+      "execution_type": "api.request",
+      "mandatory": true,
+      "optional": false,
+      "preferred": false,
+      "branch": false,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "Receives company name, location, known website URL and user instructions.",
+      "input_schema": "BusinessInput",
+      "output_schema": "BusinessInput",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N002",
+      "name": "BUSINESS_IDENTITY_RESOLUTION_NODE",
+      "node_type": "AI",
+      "execution_type": "llm.structured_output",
+      "mandatory": true,
+      "optional": false,
+      "preferred": false,
+      "branch": false,
+      "source_id": "identity",
+      "fallback_source_id": null,
+      "description": "Resolves the exact business entity (spec section 3, 8 steps); below-threshold confidence pauses for human confirmation. Never invents contact info.",
+      "input_schema": "BusinessInput",
+      "output_schema": "BusinessIdentity {business_id, names[], official_domain, identity_confidence, verification_status}",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N003",
+      "name": "SOURCE_PLANNING_NODE",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "mandatory": true,
+      "optional": false,
+      "preferred": false,
+      "branch": false,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "Plans which source branches run for this business (cost mode, authorizations, available adapters). Fans out the independent branches.",
+      "input_schema": "BusinessIdentity",
+      "output_schema": "AcquisitionPlan {branches[]}",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N004",
+      "name": "COMPANY_REGISTRY_CONNECTOR_NODE",
+      "node_type": "CONNECTOR",
+      "execution_type": "adapter.company_registry",
+      "mandatory": false,
+      "optional": true,
+      "preferred": false,
+      "branch": true,
+      "source_id": "company_registry",
+      "fallback_source_id": "N005",
+      "description": "Company registry adapter (OpenCorporates / government registries, spec section 6). Optional branch.",
+      "input_schema": "AcquisitionPlan",
+      "output_schema": "CommonAdapterResponse",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N005",
+      "name": "GOOGLE_PLACES_CONNECTOR_NODE",
+      "node_type": "CONNECTOR",
+      "execution_type": "adapter.google_places",
+      "mandatory": false,
+      "optional": true,
+      "preferred": false,
+      "branch": true,
+      "source_id": "google_places",
+      "fallback_source_id": "N004",
+      "description": "Google Places API (New) adapter (spec section 5). Optional branch.",
+      "input_schema": "AcquisitionPlan",
+      "output_schema": "CommonAdapterResponse",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N006",
+      "name": "DOMAIN_DISCOVERY_NODE",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "mandatory": false,
+      "optional": true,
+      "preferred": false,
+      "branch": false,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "Domain discovery (spec sections 3 step 4 and 7): user domain, search result, directory result, then manual. RDAP preferred over WHOIS; DNS/hosting is not proof of ownership.",
+      "input_schema": "BusinessIdentity",
+      "output_schema": "Domain[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N007",
+      "name": "WEBSITE_CRAWLER_NODE",
+      "node_type": "CONNECTOR",
+      "execution_type": "adapter.website_crawler",
+      "mandatory": false,
+      "optional": true,
+      "preferred": true,
+      "branch": true,
+      "source_id": "website_crawler",
+      "fallback_source_id": "N016",
+      "description": "Official-website crawler reusing the existing Website Analysis Tool (spec section 4). Optional-but-preferred: failure degrades the run to partial, never fails it.",
+      "input_schema": "Domain[]",
+      "output_schema": "CommonAdapterResponse",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N008",
+      "name": "TECHNICAL_SEO_CONNECTOR_NODE",
+      "node_type": "CONNECTOR",
+      "execution_type": "adapter.pagespeed",
+      "mandatory": false,
+      "optional": true,
+      "preferred": false,
+      "branch": true,
+      "source_id": "pagespeed",
+      "fallback_source_id": "N007",
+      "description": "Technical SEO / PageSpeed adapter (spec sections 4F-4G). Requires a completed N007 crawl. Optional branch.",
+      "input_schema": "CrawlResult",
+      "output_schema": "CommonAdapterResponse",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N009",
+      "name": "GOOGLE_SEARCH_CONSOLE_CONNECTOR_NODE",
+      "node_type": "CONNECTOR",
+      "execution_type": "adapter.search_console",
+      "mandatory": false,
+      "optional": true,
+      "preferred": false,
+      "branch": true,
+      "source_id": "search_console",
+      "fallback_source_id": "N010",
+      "description": "Google Search Console OAuth connector (spec section 8). First-party property data only; never estimate clicks/impressions. Optional branch.",
+      "input_schema": "AcquisitionPlan",
+      "output_schema": "CommonAdapterResponse",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N010",
+      "name": "BING_WEBMASTER_CONNECTOR_NODE",
+      "node_type": "CONNECTOR",
+      "execution_type": "adapter.bing_webmaster",
+      "mandatory": false,
+      "optional": true,
+      "preferred": false,
+      "branch": true,
+      "source_id": "bing_webmaster",
+      "fallback_source_id": "N011",
+      "description": "Bing Webmaster Tools REST connector (spec section 9). Metrics are Bing-specific and never merged with Google metrics. Optional branch.",
+      "input_schema": "AcquisitionPlan",
+      "output_schema": "CommonAdapterResponse",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N011",
+      "name": "SERP_RESEARCH_CONNECTOR_NODE",
+      "node_type": "CONNECTOR",
+      "execution_type": "adapter.dataforseo_serp",
+      "mandatory": false,
+      "optional": true,
+      "preferred": false,
+      "branch": true,
+      "source_id": "serp_research",
+      "fallback_source_id": null,
+      "description": "SERP research adapter, provider-independent (DataForSEO or another licensed provider, spec section 10). No fallback node: failure ends in an unavailable-data status. Optional branch.",
+      "input_schema": "AcquisitionPlan",
+      "output_schema": "CommonAdapterResponse",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N012",
+      "name": "KEYWORD_RESEARCH_CONNECTOR_NODE",
+      "node_type": "CONNECTOR",
+      "execution_type": "adapter.dataforseo_keyword",
+      "mandatory": false,
+      "optional": true,
+      "preferred": false,
+      "branch": true,
+      "source_id": "keyword_research",
+      "fallback_source_id": "N011",
+      "description": "Keyword research adapter (spec section 10). Estimated volume/difficulty are labelled estimated, never presented as actual performance. Optional branch.",
+      "input_schema": "AcquisitionPlan",
+      "output_schema": "CommonAdapterResponse",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N013",
+      "name": "COMPETITOR_DISCOVERY_NODE",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "mandatory": false,
+      "optional": true,
+      "preferred": false,
+      "branch": true,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "Competitor discovery derived from N011 SERP output (spec section 11). Candidates carry evidence + confidence; search results are not auto-classified as competitors. No adapter of its own, no fallback node.",
+      "input_schema": "SERPResult[]",
+      "output_schema": "CompetitorCandidate[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N014",
+      "name": "SOCIAL_PROFILE_DISCOVERY_NODE",
+      "node_type": "CONNECTOR",
+      "execution_type": "adapter.social_discovery",
+      "mandatory": false,
+      "optional": true,
+      "preferred": false,
+      "branch": true,
+      "source_id": "social_discovery",
+      "fallback_source_id": "N007",
+      "description": "Social profile discovery (spec section 12): official-website links, authorized APIs, public search. No scraping private profiles. Optional branch.",
+      "input_schema": "AcquisitionPlan",
+      "output_schema": "CommonAdapterResponse",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N015",
+      "name": "REVIEW_SOURCE_CONNECTOR_NODE",
+      "node_type": "CONNECTOR",
+      "execution_type": "adapter.review_source",
+      "mandatory": false,
+      "optional": true,
+      "preferred": false,
+      "branch": true,
+      "source_id": "review_source",
+      "fallback_source_id": "N005",
+      "description": "Review / reputation adapter (spec section 13). Aggregate insights when full review text cannot be retained. Optional branch.",
+      "input_schema": "AcquisitionPlan",
+      "output_schema": "CommonAdapterResponse",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N016",
+      "name": "HISTORICAL_WEB_DATA_NODE",
+      "node_type": "CONNECTOR",
+      "execution_type": "adapter.common_crawl",
+      "mandatory": false,
+      "optional": true,
+      "preferred": false,
+      "branch": true,
+      "source_id": "historical_web",
+      "fallback_source_id": "N007",
+      "description": "Historical web data via Common Crawl (spec section 14). Snapshots are never proof of current status. Optional branch.",
+      "input_schema": "AcquisitionPlan",
+      "output_schema": "CommonAdapterResponse",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N017",
+      "name": "DATA_NORMALIZATION_NODE",
+      "node_type": "MERGE",
+      "execution_type": "barrier.join",
+      "mandatory": true,
+      "optional": false,
+      "preferred": false,
+      "branch": false,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "Merge join: waits for all non-failed branches; requires identity (N002) plus at least one successful source branch. Normalizes adapter outputs to the common schema (spec section 15).",
+      "input_schema": "CommonAdapterResponse[]",
+      "output_schema": "NormalizedEntity[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N018",
+      "name": "ENTITY_RESOLUTION_NODE",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "mandatory": true,
+      "optional": false,
+      "preferred": false,
+      "branch": false,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "Matches entities across sources by domain / name / phone / address using deterministic signals only (spec section 15).",
+      "input_schema": "NormalizedEntity[]",
+      "output_schema": "ResolvedEntity[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N019",
+      "name": "DEDUPLICATION_NODE",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "mandatory": true,
+      "optional": false,
+      "preferred": false,
+      "branch": false,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "Same fact from 2+ sources becomes one fact with merged sources, counted once. Originals are always preserved alongside the merged record.",
+      "input_schema": "ResolvedEntity[]",
+      "output_schema": "DeduplicatedEntity[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N020",
+      "name": "DATA_QUALITY_VALIDATION_NODE",
+      "node_type": "VALIDATION",
+      "execution_type": "deterministic.rules",
+      "mandatory": true,
+      "optional": false,
+      "preferred": false,
+      "branch": false,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "Quality engine (spec section 16): source reliability, claim confidence and data completeness are three separate measurements. A fact without a source is rejected.",
+      "input_schema": "DeduplicatedEntity[]",
+      "output_schema": "QualityReport {valid, issues[], rejected[]}",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N021",
+      "name": "EVIDENCE_GENERATION_NODE",
+      "node_type": "PROCESSING",
+      "execution_type": "deterministic.worker",
+      "mandatory": true,
+      "optional": false,
+      "preferred": false,
+      "branch": false,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "One evidence record per fact: {evidence_id, fact, source_id, fetched_at, confidence}.",
+      "input_schema": "DeduplicatedEntity[]",
+      "output_schema": "Evidence[]",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N022",
+      "name": "SOURCE_VERIFICATION_NODE",
+      "node_type": "VALIDATION",
+      "execution_type": "deterministic.rules",
+      "mandatory": true,
+      "optional": false,
+      "preferred": false,
+      "branch": false,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "A fact is verified only with >=1 independent SUPPORTS at confidence >= 0.8 and no unresolved CONTRADICTS (EvidenceGraph semantics). LLM self-reported confidence is not verification.",
+      "input_schema": "Evidence[]",
+      "output_schema": "VerificationReport {verified[], unverified[]}",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N023",
+      "name": "DATA_PERSISTENCE_NODE",
+      "node_type": "DATA",
+      "execution_type": "db.transaction",
+      "mandatory": true,
+      "optional": false,
+      "preferred": false,
+      "branch": false,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "Writes normalized entities + evidence into the run JSON and hands them to the existing KnowledgeGraph / EvidenceGraph (spec section 20 relationships). No parallel graph is built.",
+      "input_schema": "Evidence[] + VerificationReport",
+      "output_schema": "PersistedRecord {relationships[], evidence_ids[]}",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N024",
+      "name": "DATA_COMPLETENESS_NODE",
+      "node_type": "VALIDATION",
+      "execution_type": "deterministic.rules",
+      "mandatory": true,
+      "optional": false,
+      "preferred": false,
+      "branch": false,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "Completeness gate: {complete, missing_mandatory[], missing_optional[], coverage}. A run is marked partial, never complete, when a mandatory branch is missing or a mandatory field is missing.",
+      "input_schema": "PersistedRecord",
+      "output_schema": "CompletenessReport",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N025",
+      "name": "ACQUISITION_FAILURE_NODE",
+      "node_type": "ERROR",
+      "execution_type": "classifier.rules",
+      "mandatory": false,
+      "optional": false,
+      "preferred": false,
+      "branch": false,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "Classifies a connector failure as transient / recoverable / fatal. Error-path node: driven by the failure handler, not by level order.",
+      "input_schema": "NodeFailure",
+      "output_schema": "ErrorClass",
+      "version": "1.0.0"
+    },
+    {
+      "id": "N026",
+      "name": "FALLBACK_SOURCE_NODE",
+      "node_type": "DECISION",
+      "execution_type": "rules.router",
+      "mandatory": false,
+      "optional": false,
+      "preferred": false,
+      "branch": false,
+      "source_id": null,
+      "fallback_source_id": null,
+      "description": "Routes a classified failure to the failed node's configured fallback source (spec section 17). A fallback must never silently change data meaning.",
+      "input_schema": "ErrorClass",
+      "output_schema": "FallbackDecision",
+      "version": "1.0.0"
+    }
+  ],
+  "edges": [
+    {
+      "id": "E001",
+      "source": "N001",
+      "target": "N002",
+      "kind": "control",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E002",
+      "source": "N002",
+      "target": "N003",
+      "kind": "control",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E003",
+      "source": "N002",
+      "target": "N006",
+      "kind": "control",
+      "edge_type": "DATA",
+      "condition": "identity resolved",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E004",
+      "source": "N003",
+      "target": "N004",
+      "kind": "conditional",
+      "edge_type": "PARALLEL",
+      "condition": "planned by N003",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E005",
+      "source": "N003",
+      "target": "N005",
+      "kind": "conditional",
+      "edge_type": "PARALLEL",
+      "condition": "planned by N003",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E006",
+      "source": "N003",
+      "target": "N009",
+      "kind": "conditional",
+      "edge_type": "PARALLEL",
+      "condition": "planned by N003",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E007",
+      "source": "N003",
+      "target": "N010",
+      "kind": "conditional",
+      "edge_type": "PARALLEL",
+      "condition": "planned by N003",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E008",
+      "source": "N003",
+      "target": "N011",
+      "kind": "conditional",
+      "edge_type": "PARALLEL",
+      "condition": "planned by N003",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E009",
+      "source": "N003",
+      "target": "N012",
+      "kind": "conditional",
+      "edge_type": "PARALLEL",
+      "condition": "planned by N003",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E010",
+      "source": "N003",
+      "target": "N014",
+      "kind": "conditional",
+      "edge_type": "PARALLEL",
+      "condition": "planned by N003",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E011",
+      "source": "N003",
+      "target": "N015",
+      "kind": "conditional",
+      "edge_type": "PARALLEL",
+      "condition": "planned by N003",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E012",
+      "source": "N003",
+      "target": "N016",
+      "kind": "conditional",
+      "edge_type": "PARALLEL",
+      "condition": "planned by N003",
+      "execution_rule": "fan_out"
+    },
+    {
+      "id": "E013",
+      "source": "N006",
+      "target": "N007",
+      "kind": "control",
+      "edge_type": "DATA",
+      "condition": "domain discovered",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E014",
+      "source": "N007",
+      "target": "N008",
+      "kind": "control",
+      "edge_type": "DATA",
+      "condition": "crawl COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E015",
+      "source": "N011",
+      "target": "N013",
+      "kind": "control",
+      "edge_type": "DATA",
+      "condition": "SERP output available",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E016",
+      "source": "N004",
+      "target": "N017",
+      "kind": "control",
+      "edge_type": "MERGE",
+      "condition": "branch output ready for normalization",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E017",
+      "source": "N005",
+      "target": "N017",
+      "kind": "control",
+      "edge_type": "MERGE",
+      "condition": "branch output ready for normalization",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E018",
+      "source": "N007",
+      "target": "N017",
+      "kind": "control",
+      "edge_type": "MERGE",
+      "condition": "branch output ready for normalization",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E019",
+      "source": "N008",
+      "target": "N017",
+      "kind": "control",
+      "edge_type": "MERGE",
+      "condition": "branch output ready for normalization",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E020",
+      "source": "N009",
+      "target": "N017",
+      "kind": "control",
+      "edge_type": "MERGE",
+      "condition": "branch output ready for normalization",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E021",
+      "source": "N010",
+      "target": "N017",
+      "kind": "control",
+      "edge_type": "MERGE",
+      "condition": "branch output ready for normalization",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E022",
+      "source": "N011",
+      "target": "N017",
+      "kind": "control",
+      "edge_type": "MERGE",
+      "condition": "branch output ready for normalization",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E023",
+      "source": "N012",
+      "target": "N017",
+      "kind": "control",
+      "edge_type": "MERGE",
+      "condition": "branch output ready for normalization",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E024",
+      "source": "N013",
+      "target": "N017",
+      "kind": "control",
+      "edge_type": "MERGE",
+      "condition": "branch output ready for normalization",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E025",
+      "source": "N014",
+      "target": "N017",
+      "kind": "control",
+      "edge_type": "MERGE",
+      "condition": "branch output ready for normalization",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E026",
+      "source": "N015",
+      "target": "N017",
+      "kind": "control",
+      "edge_type": "MERGE",
+      "condition": "branch output ready for normalization",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E027",
+      "source": "N016",
+      "target": "N017",
+      "kind": "control",
+      "edge_type": "MERGE",
+      "condition": "branch output ready for normalization",
+      "execution_rule": "join"
+    },
+    {
+      "id": "E028",
+      "source": "N017",
+      "target": "N018",
+      "kind": "control",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E029",
+      "source": "N018",
+      "target": "N019",
+      "kind": "control",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E030",
+      "source": "N019",
+      "target": "N020",
+      "kind": "control",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E031",
+      "source": "N020",
+      "target": "N021",
+      "kind": "control",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E032",
+      "source": "N021",
+      "target": "N022",
+      "kind": "control",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E033",
+      "source": "N022",
+      "target": "N023",
+      "kind": "control",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "E034",
+      "source": "N023",
+      "target": "N024",
+      "kind": "control",
+      "edge_type": "DATA",
+      "condition": "source COMPLETED",
+      "execution_rule": "on_source_completed"
+    },
+    {
+      "id": "F001",
+      "source": "N004",
+      "target": "N025",
+      "kind": "failure",
+      "edge_type": "ERROR",
+      "condition": "source failed (any error class)",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "F002",
+      "source": "N005",
+      "target": "N025",
+      "kind": "failure",
+      "edge_type": "ERROR",
+      "condition": "source failed (any error class)",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "F003",
+      "source": "N007",
+      "target": "N025",
+      "kind": "failure",
+      "edge_type": "ERROR",
+      "condition": "source failed (any error class)",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "F004",
+      "source": "N008",
+      "target": "N025",
+      "kind": "failure",
+      "edge_type": "ERROR",
+      "condition": "source failed (any error class)",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "F005",
+      "source": "N009",
+      "target": "N025",
+      "kind": "failure",
+      "edge_type": "ERROR",
+      "condition": "source failed (any error class)",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "F006",
+      "source": "N010",
+      "target": "N025",
+      "kind": "failure",
+      "edge_type": "ERROR",
+      "condition": "source failed (any error class)",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "F007",
+      "source": "N011",
+      "target": "N025",
+      "kind": "failure",
+      "edge_type": "ERROR",
+      "condition": "source failed (any error class)",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "F008",
+      "source": "N012",
+      "target": "N025",
+      "kind": "failure",
+      "edge_type": "ERROR",
+      "condition": "source failed (any error class)",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "F009",
+      "source": "N013",
+      "target": "N025",
+      "kind": "failure",
+      "edge_type": "ERROR",
+      "condition": "source failed (any error class)",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "F010",
+      "source": "N014",
+      "target": "N025",
+      "kind": "failure",
+      "edge_type": "ERROR",
+      "condition": "source failed (any error class)",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "F011",
+      "source": "N015",
+      "target": "N025",
+      "kind": "failure",
+      "edge_type": "ERROR",
+      "condition": "source failed (any error class)",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "F012",
+      "source": "N016",
+      "target": "N025",
+      "kind": "failure",
+      "edge_type": "ERROR",
+      "condition": "source failed (any error class)",
+      "execution_rule": "on_source_failed"
+    },
+    {
+      "id": "F013",
+      "source": "N025",
+      "target": "N026",
+      "kind": "conditional",
+      "edge_type": "CONDITIONAL",
+      "condition": "a fallback source is configured for the failed node",
+      "execution_rule": "on_condition_true"
+    },
+    {
+      "id": "G001",
+      "source": "N026",
+      "target": "N005",
+      "kind": "fallback",
+      "edge_type": "FALLBACK",
+      "condition": "N004 failed with a recoverable error; fallback source N005 is configured",
+      "execution_rule": "retry_alternative_source"
+    },
+    {
+      "id": "G002",
+      "source": "N026",
+      "target": "N004",
+      "kind": "fallback",
+      "edge_type": "FALLBACK",
+      "condition": "N005 failed with a recoverable error; fallback source N004 is configured",
+      "execution_rule": "retry_alternative_source"
+    },
+    {
+      "id": "G003",
+      "source": "N026",
+      "target": "N016",
+      "kind": "fallback",
+      "edge_type": "FALLBACK",
+      "condition": "N007 failed with a recoverable error; fallback source N016 is configured",
+      "execution_rule": "retry_alternative_source"
+    },
+    {
+      "id": "G004",
+      "source": "N026",
+      "target": "N007",
+      "kind": "fallback",
+      "edge_type": "FALLBACK",
+      "condition": "N008 failed with a recoverable error; fallback source N007 is configured",
+      "execution_rule": "retry_alternative_source"
+    },
+    {
+      "id": "G005",
+      "source": "N026",
+      "target": "N010",
+      "kind": "fallback",
+      "edge_type": "FALLBACK",
+      "condition": "N009 failed with a recoverable error; fallback source N010 is configured",
+      "execution_rule": "retry_alternative_source"
+    },
+    {
+      "id": "G006",
+      "source": "N026",
+      "target": "N011",
+      "kind": "fallback",
+      "edge_type": "FALLBACK",
+      "condition": "N010 failed with a recoverable error; fallback source N011 is configured",
+      "execution_rule": "retry_alternative_source"
+    },
+    {
+      "id": "G007",
+      "source": "N026",
+      "target": "N011",
+      "kind": "fallback",
+      "edge_type": "FALLBACK",
+      "condition": "N012 failed with a recoverable error; fallback source N011 is configured",
+      "execution_rule": "retry_alternative_source"
+    },
+    {
+      "id": "G008",
+      "source": "N026",
+      "target": "N007",
+      "kind": "fallback",
+      "edge_type": "FALLBACK",
+      "condition": "N014 failed with a recoverable error; fallback source N007 is configured",
+      "execution_rule": "retry_alternative_source"
+    },
+    {
+      "id": "G009",
+      "source": "N026",
+      "target": "N005",
+      "kind": "fallback",
+      "edge_type": "FALLBACK",
+      "condition": "N015 failed with a recoverable error; fallback source N005 is configured",
+      "execution_rule": "retry_alternative_source"
+    },
+    {
+      "id": "G010",
+      "source": "N026",
+      "target": "N007",
+      "kind": "fallback",
+      "edge_type": "FALLBACK",
+      "condition": "N016 failed with a recoverable error; fallback source N007 is configured",
+      "execution_rule": "retry_alternative_source"
+    }
+  ],
+  "states": {
+    "states": [
+      "PENDING",
+      "READY",
+      "RUNNING",
+      "COMPLETED",
+      "FAILED",
+      "RETRYING",
+      "BLOCKED",
+      "SKIPPED",
+      "CANCELLED",
+      "WAITING_FOR_APPROVAL"
+    ],
+    "terminal": [
+      "COMPLETED",
+      "SKIPPED",
+      "CANCELLED"
+    ],
+    "cancellation": "valid from every non-terminal state",
+    "transitions": [
+      {
+        "from": "PENDING",
+        "to": "READY",
+        "when": "all required dependencies completed"
+      },
+      {
+        "from": "PENDING",
+        "to": "BLOCKED",
+        "when": "a required upstream node is failing or waiting"
+      },
+      {
+        "from": "BLOCKED",
+        "to": "READY",
+        "when": "upstream recovered"
+      },
+      {
+        "from": "PENDING",
+        "to": "SKIPPED",
+        "when": "incoming condition false, or optional deadline passed"
+      },
+      {
+        "from": "READY",
+        "to": "RUNNING",
+        "when": "worker takes the lease (idempotency key checked)"
+      },
+      {
+        "from": "RUNNING",
+        "to": "COMPLETED",
+        "when": "output passes output_schema"
+      },
+      {
+        "from": "RUNNING",
+        "to": "FAILED",
+        "when": "error or timeout"
+      },
+      {
+        "from": "RUNNING",
+        "to": "WAITING_FOR_APPROVAL",
+        "when": "human approval node reached"
+      },
+      {
+        "from": "WAITING_FOR_APPROVAL",
+        "to": "COMPLETED",
+        "when": "approved"
+      },
+      {
+        "from": "WAITING_FOR_APPROVAL",
+        "to": "CANCELLED",
+        "when": "rejected or expired after 72h"
+      },
+      {
+        "from": "FAILED",
+        "to": "RETRYING",
+        "when": "attempts below max"
+      },
+      {
+        "from": "RETRYING",
+        "to": "READY",
+        "when": "backoff elapsed"
+      },
+      {
+        "from": "RUNNING",
+        "to": "CANCELLED",
+        "when": "run cancelled by operator"
+      }
+    ]
+  },
+  "failure_policy": {
+    "mandatory_nodes": [
+      "N001",
+      "N002",
+      "N003",
+      "N017",
+      "N018",
+      "N019",
+      "N020",
+      "N021",
+      "N022",
+      "N023",
+      "N024"
+    ],
+    "optional_branches": [
+      "N004",
+      "N005",
+      "N008",
+      "N009",
+      "N010",
+      "N011",
+      "N012",
+      "N013",
+      "N014",
+      "N015",
+      "N016"
+    ],
+    "optional_but_preferred": [
+      "N007"
+    ],
+    "identity_failure": "Run FAILED, unless a human confirmation resolves it (runner pauses in pending_identity and resumeWithConfirmedIdentity() continues the run).",
+    "identity_below_threshold": "Run pauses in pending_identity (N002 WAITING_FOR_APPROVAL) until a human confirms the identity; the confirmation endpoint is built by another agent.",
+    "identity_threshold_default": 0.8,
+    "website_crawl_failure": "Run continues as partial with the website branch marked missing; never fails the run.",
+    "other_source_failure": "Branch skipped, run continues; a configured fallback source is tried first via N025 -> N026.",
+    "mandatory_pipeline_failure": "A mandatory pipeline node (N017-N024) failing ends the run as FAILED with partial artifacts kept.",
+    "completeness_gate": "At N024 a run is marked partial, never complete, when any mandatory branch is missing or any mandatory field is missing. Partial runs are stored and labelled partial, never published as complete.",
+    "error_classes": [
+      "transient",
+      "recoverable",
+      "fatal"
+    ],
+    "error_classification": "timeout / temporary / rate-limit / 502 / 503 / connection errors are transient; invalid / unsupported / not-found / fatal errors are fatal; everything else is recoverable. A needs_key response is recoverable (the source is unconfigured, not broken). Fatal errors skip the fallback (no point retrying an unrecoverable source).",
+    "skipped_status": "An adapter returning status 'skipped' is a clean non-failure: the branch contributes nothing, the run continues, it is NOT recorded as a failure, and it is NOT counted as missing data for the N024 completeness gate (a skipped optional source is not incomplete)."
+  },
+  "fallback_chains": {
+    "identity": [
+      "official_website",
+      "company_registry",
+      "google_places",
+      "licensed_provider",
+      "manual_confirmation"
+    ],
+    "website_discovery": [
+      "user_domain",
+      "search_result",
+      "directory",
+      "manual"
+    ],
+    "search_intelligence": [
+      "search_console",
+      "bing_webmaster",
+      "licensed_serp",
+      "unavailable"
+    ],
+    "meaning_guard": "A fallback must never silently change data meaning. Estimated keyword volume can never substitute for real Search Console clicks: every metric carries evidence_type observed | estimated | first-party, and a fallback that can only supply a different evidence type leaves the original fields NOT_AVAILABLE instead of filling them with the wrong kind of number."
+  },
+  "contracts": {
+    "adapter_response": {
+      "status": "ok | partial | failed | needs_key | skipped",
+      "source_id": "string",
+      "fetched_at": "ISO8601",
+      "data": "object",
+      "evidence": [
+        {
+          "fact": "string",
+          "value": "mixed",
+          "confidence": "float 0..1"
+        }
+      ],
+      "errors": [
+        "string"
+      ],
+      "quota_used": "int",
+      "note": "needs_key means the source is key-gated and unconfigured -- never fake data in that case. skipped means the adapter cleanly declined (e.g. historical data not needed for the run): not a failure, contributes nothing, and is not missing data at N024."
+    },
+    "normalized_fact": {
+      "field": "string",
+      "value": "mixed",
+      "source_id": "string",
+      "fetched_at": "string",
+      "confidence": "float 0..1"
+    },
+    "normalized_entity": {
+      "type": "business | website | service | product | review | keyword | competitor | social_profile",
+      "fields": "object",
+      "facts": "[normalized_fact]"
+    },
+    "evidence_record": {
+      "evidence_id": "string",
+      "fact": "normalized_fact",
+      "source_id": "string",
+      "fetched_at": "string",
+      "confidence": "float 0..1"
+    },
+    "completeness_report": {
+      "complete": "bool",
+      "missing_mandatory": "[string]",
+      "missing_optional": "[string]",
+      "coverage": "float 0..1"
+    }
+  },
+  "schema_section_15": {
+    "entities": [
+      "Business",
+      "BusinessLocation",
+      "BusinessDomain",
+      "Website",
+      "WebsitePage",
+      "BusinessService",
+      "BusinessProduct",
+      "SocialProfile",
+      "Competitor",
+      "Keyword",
+      "SearchMetric",
+      "ReviewAggregate",
+      "ResearchSource",
+      "RawSourceRecord",
+      "BusinessFact",
+      "Evidence",
+      "AcquisitionJob"
+    ],
+    "common_fields": [
+      "tenant_id",
+      "business_id",
+      "source_id",
+      "source_record_id",
+      "retrieved_at",
+      "source_timestamp",
+      "data_version",
+      "verification_status",
+      "provenance"
+    ],
+    "dedup_rule": "Company A / Company A LLC / Company A Services must NOT merge on name similarity alone. Merge only on deterministic signals (shared domain, shared phone, shared address, shared registry id). Deduplication keeps the merged record PLUS the source originals.",
+    "entity_type_map": {
+      "business": "Business",
+      "website": "Website",
+      "service": "BusinessService",
+      "product": "BusinessProduct",
+      "review": "ReviewAggregate",
+      "keyword": "Keyword",
+      "competitor": "Competitor",
+      "social_profile": "SocialProfile"
+    }
+  },
+  "quality_section_16": {
+    "measurements": [
+      "source_reliability",
+      "claim_confidence",
+      "data_completeness"
+    ],
+    "measurements_note": "Three separate measurements. They are never collapsed into one number.",
+    "statuses": [
+      "VERIFIED",
+      "PARTIALLY_VERIFIED",
+      "UNVERIFIED",
+      "CONFLICTING",
+      "STALE",
+      "REJECTED",
+      "NOT_AVAILABLE"
+    ],
+    "llm_confidence_note": "An LLM's self-reported confidence is NOT verification: a claim with only llm_confidence and no independent evidence is UNVERIFIED.",
+    "conflict_procedure": [
+      "preserve both records",
+      "record timestamps",
+      "compare source authority",
+      "check direct evidence",
+      "apply resolution policy (higher-authority direct source wins; equal authority -> escalate)",
+      "escalate unresolved conflicts to human review; never silently overwrite"
+    ]
+  },
+  "knowledge_relationships_section_20": [
+    {
+      "source": "Business",
+      "target": "CompanyRegistryRecord",
+      "relationship": "IDENTIFIED_BY"
+    },
+    {
+      "source": "Business",
+      "target": "GooglePlacesRecord",
+      "relationship": "DISCOVERED_THROUGH"
+    },
+    {
+      "source": "Business",
+      "target": "Domain",
+      "relationship": "OWNS_DOMAIN"
+    },
+    {
+      "source": "Domain",
+      "target": "Website",
+      "relationship": "RESOLVES_TO"
+    },
+    {
+      "source": "Website",
+      "target": "WebsitePage",
+      "relationship": "CONTAINS"
+    },
+    {
+      "source": "WebsitePage",
+      "target": "BusinessService",
+      "relationship": "DESCRIBES"
+    },
+    {
+      "source": "WebsitePage",
+      "target": "Keyword",
+      "relationship": "TARGETS"
+    },
+    {
+      "source": "Business",
+      "target": "SocialProfile",
+      "relationship": "HAS_PROFILE"
+    },
+    {
+      "source": "Business",
+      "target": "Competitor",
+      "relationship": "HAS_COMPETITOR"
+    },
+    {
+      "source": "ResearchSource",
+      "target": "BusinessFact",
+      "relationship": "SUPPORTS"
+    },
+    {
+      "source": "ResearchSource",
+      "target": "RawSourceRecord",
+      "relationship": "PRODUCED"
+    },
+    {
+      "source": "RawSourceRecord",
+      "target": "BusinessFact",
+      "relationship": "NORMALIZED_TO"
+    },
+    {
+      "source": "BusinessFact",
+      "target": "Evidence",
+      "relationship": "VERIFIED_BY"
+    }
+  ],
+  "knowledge_relationship_note": "The existing KnowledgeGraph registry has 20 entity types and no CompanyRegistryRecord, GooglePlacesRecord or RawSourceRecord type, so at N023 those three endpoints are stored under the closest registered types (ResearchSource for the two record types, Evidence for RawSourceRecord) with the section-20 endpoint name preserved in the relationship name and in provenance.record_kind. The relationship names themselves are exactly the 13 from section 20.",
+  "source_registry": [
+    {
+      "source_id": "company_registry",
+      "adapter": "CompanyRegistryAdapter",
+      "node": "N004",
+      "provider": "OpenCorporates / government registries",
+      "authentication_type": "api_key (env only, none stored here)",
+      "cost_model": "varies by provider",
+      "reliability_score": 0.95,
+      "enabled_status": "configurable",
+      "priority": 2,
+      "fallback_sources": [
+        "google_places"
+      ]
+    },
+    {
+      "source_id": "google_places",
+      "adapter": "GooglePlacesAdapter",
+      "node": "N005",
+      "provider": "Google Places API (New)",
+      "authentication_type": "api_key (env only, none stored here)",
+      "cost_model": "per-request SKU",
+      "reliability_score": 0.85,
+      "enabled_status": "configurable",
+      "priority": 3,
+      "fallback_sources": [
+        "company_registry"
+      ]
+    },
+    {
+      "source_id": "website_crawler",
+      "adapter": "WebsiteCrawlerAdapter",
+      "node": "N007",
+      "provider": "Website Analysis Tool (existing crawler)",
+      "authentication_type": "confirm_permission per crawl",
+      "cost_model": "free / existing infra",
+      "reliability_score": 0.9,
+      "enabled_status": "configurable",
+      "priority": 1,
+      "fallback_sources": [
+        "historical_web"
+      ]
+    },
+    {
+      "source_id": "pagespeed",
+      "adapter": "PageSpeedAdapter",
+      "node": "N008",
+      "provider": "PageSpeed Insights",
+      "authentication_type": "api_key optional (env only)",
+      "cost_model": "free tier",
+      "reliability_score": 0.9,
+      "enabled_status": "configurable",
+      "priority": 2,
+      "fallback_sources": [
+        "website_crawler"
+      ]
+    },
+    {
+      "source_id": "search_console",
+      "adapter": "SearchConsoleAdapter",
+      "node": "N009",
+      "provider": "Google Search Console",
+      "authentication_type": "OAuth (authorized properties only)",
+      "cost_model": "free / authorized access",
+      "reliability_score": 0.95,
+      "enabled_status": "configurable",
+      "priority": 1,
+      "fallback_sources": [
+        "bing_webmaster"
+      ]
+    },
+    {
+      "source_id": "bing_webmaster",
+      "adapter": "BingWebmasterAdapter",
+      "node": "N010",
+      "provider": "Bing Webmaster Tools (REST)",
+      "authentication_type": "OAuth (authorized properties only)",
+      "cost_model": "free / authorized access",
+      "reliability_score": 0.9,
+      "enabled_status": "configurable",
+      "priority": 2,
+      "fallback_sources": [
+        "serp_research"
+      ]
+    },
+    {
+      "source_id": "serp_research",
+      "adapter": "DataForSEOAdapter",
+      "node": "N011",
+      "provider": "DataForSEO / licensed SERP provider",
+      "authentication_type": "api_key (env only, none stored here)",
+      "cost_model": "per-request",
+      "reliability_score": 0.7,
+      "enabled_status": "configurable",
+      "priority": 3,
+      "fallback_sources": []
+    },
+    {
+      "source_id": "keyword_research",
+      "adapter": "DataForSEOAdapter",
+      "node": "N012",
+      "provider": "DataForSEO / licensed keyword provider",
+      "authentication_type": "api_key (env only, none stored here)",
+      "cost_model": "per-request",
+      "reliability_score": 0.7,
+      "enabled_status": "configurable",
+      "priority": 3,
+      "fallback_sources": [
+        "serp_research"
+      ]
+    },
+    {
+      "source_id": "social_discovery",
+      "adapter": "SocialDiscoveryAdapter",
+      "node": "N014",
+      "provider": "platform APIs / official website links",
+      "authentication_type": "varies; authorized access only",
+      "cost_model": "varies",
+      "reliability_score": 0.7,
+      "enabled_status": "configurable",
+      "priority": 3,
+      "fallback_sources": [
+        "website_crawler"
+      ]
+    },
+    {
+      "source_id": "review_source",
+      "adapter": "ReviewSourceAdapter",
+      "node": "N015",
+      "provider": "Google Business Profile / licensed review platforms",
+      "authentication_type": "OAuth / api_key (env only)",
+      "cost_model": "varies",
+      "reliability_score": 0.75,
+      "enabled_status": "configurable",
+      "priority": 3,
+      "fallback_sources": [
+        "google_places"
+      ]
+    },
+    {
+      "source_id": "historical_web",
+      "adapter": "CommonCrawlAdapter",
+      "node": "N016",
+      "provider": "Common Crawl",
+      "authentication_type": "none (public index)",
+      "cost_model": "free",
+      "reliability_score": 0.6,
+      "enabled_status": "configurable",
+      "priority": 4,
+      "fallback_sources": [
+        "website_crawler"
+      ]
+    }
+  ],
+  "freshness_section_19": {
+    "website_content": "refresh on new analysis",
+    "technical_seo": "measure during current audit",
+    "dns": "cache for appropriate TTL",
+    "company_registration": "refresh by jurisdiction / use case",
+    "serp": "defined observation window",
+    "search_console": "selected date range",
+    "historical_data": "immutable snapshot with capture date",
+    "review_aggregates": "refresh per source availability / permitted use",
+    "note": "No universal cache duration. Freshness TTLs per record type live in QualityEngine::FRESHNESS_TTL_SECONDS; stale data is marked STALE, never silently treated as current."
+  }
+}

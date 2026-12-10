@@ -1,0 +1,220 @@
+# Full-platform compose: Paperform Document Studio (Laravel API + React
+# frontend) + the Website Analysis Tool v3 (FastAPI + Celery worker +
+# PostgreSQL + Redis + Next.js dashboard) as separate services.
+#
+# PORT MAP (updated 2026-11-30 for Johna's machine — these host ports are
+# FREE there; the old 8000/8080/8001/3000 clash with stacks already
+# running on his machine: pdf-engine-api on 8000, pdf-engine-frontend
+# on 8080, website-analysis-tool api on 8002, its dashboard on 3000):
+#   Paperform API host 8010, Studio host 8090,
+#   WAT API host 8011, WAT dashboard host 3010.
+# The tool's own compose bundles a second Paperform as pdf-api (host
+# 8001) + pdf-editor (host 8080) — those two services are DELIBERATELY
+# NOT in this file: they would clash with the platform's ports and
+# duplicate Paperform. The tool's bundled pdf-studio/ copy is excluded
+# from the platform copy of the tool tree. The WAT designed PDF instead
+# calls the platform Paperform: PAPERFORM_URL=http://paperform-api is
+# set on wat-api and wat-worker below (in-container name; internal
+# port 80).
+#
+# Start:  docker compose -f docker-compose.full-platform.yml up --build -d
+# Env files (create from the examples first):
+#   backend/.env                  — APP_KEY, CORS_ALLOWED_ORIGINS, ...
+#   website-analysis-tool/.env    — PSI_API_KEY, GSC_SERVICE_ACCOUNT, ...
+# Set WAT_POSTGRES_PASSWORD in the project .env before up; compose
+# FAILS unless it is set (no default password remains). Set
+# WAT_API_TOKEN in website-analysis-tool/.env (generate once with
+# openssl rand -hex 32); the dashboard reads it from there via
+# env_file. No real keys or passwords are stored in this file.
+# Tamper-proofing (2026-12-03): every wat-* service runs with a read-only
+# root filesystem + cap_drop ALL (except wat-postgres, see its note) +
+# no-new-privileges + tmpfs for the paths it genuinely writes. The
+# paperform-api and paperform-frontend services are DELIBERATELY left
+# writable: paperform-api runs Laravel with CACHE_STORE=file and
+# SESSION_DRIVER=file plus bootstrap/cache writes, and paperform-frontend
+# serves on port 80 (needs CAP_NET_BIND_SERVICE); their Dockerfiles are
+# not in this workspace, so forcing read-only on them was not verified
+# and could break the Studio. See the patch README for the per-service
+# audit table.
+# (Canonical copy of this file lives at
+# ~/workspace/paperform/docker-compose.full-platform.yml, next to the zip.)
+services:
+  wat-postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: wat
+      POSTGRES_PASSWORD: "${WAT_POSTGRES_PASSWORD:?Set WAT_POSTGRES_PASSWORD in .env}"
+      POSTGRES_DB: wat
+    volumes: [wat_pgdata:/var/lib/postgresql/data]
+    # Tamper-proofing: read-only root filesystem. Postgres writes data to
+    # the wat_pgdata volume, its socket/pid to /var/run/postgresql and temp
+    # files to /tmp, so those two paths are writable tmpfs mounts. cap_drop
+    # is deliberately NOT set: the official postgres entrypoint runs as
+    # root first and chowns the data dir + drops to the postgres user
+    # (needs CAP_CHOWN / CAP_SETUID / CAP_SETGID), so dropping ALL would
+    # break startup. Same reason no security_opt is set on this service.
+    read_only: true
+    tmpfs: ["/tmp:size=64m,noexec,nosuid,nodev", "/var/run/postgresql:size=10m,noexec,nosuid,nodev"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wat"]
+      interval: 5s
+      retries: 10
+
+  wat-redis:
+    image: redis:7
+    # Tamper-proofing: read-only root filesystem. Redis keeps no volume in
+    # this compose (data is already ephemeral), so /data is a small tmpfs
+    # in case persistence is ever enabled; /tmp covers temp files. No
+    # cap_drop / security_opt here: the redis entrypoint chowns /data and
+    # drops to the redis user with gosu, which needs CAP_CHOWN/SETUID/SETGID.
+    # (Same reason as wat-postgres above.) With cap_drop ALL the entrypoint
+    # died with "chown: changing ownership of '.': Operation not permitted"
+    # and the container exited (1), so the worker could not reach Redis.
+    read_only: true
+    tmpfs: ["/tmp:size=64m,noexec,nosuid,nodev", "/data:size=64m,noexec,nosuid,nodev"]
+
+  wat-api:
+    build: ./website-analysis-tool
+    command: sh -c "alembic upgrade head && uvicorn api.main:app --host 0.0.0.0 --port 8000"
+    env_file: website-analysis-tool/.env
+    environment:
+      DATABASE_URL: postgresql+psycopg://wat:${WAT_POSTGRES_PASSWORD:?Set WAT_POSTGRES_PASSWORD in .env}@wat-postgres:5432/wat
+      REDIS_URL: redis://wat-redis:6379/0
+      CORS_ORIGINS: http://localhost:3010
+      # WAT v3 designed PDF: the tool renders it by POSTing crawl data to
+      # a Paperform service over HTTP (PAPERFORM_URL). In this merged
+      # compose that is the platform's OWN Paperform API — NOT the tool's
+      # bundled pdf-studio/ copy (pdf-api/pdf-editor in the tool's own
+      # compose are deliberately NOT added here; see the header note).
+      # No depends_on paperform-api here: paperform-api already waits for
+      # wat-api healthy, so adding the reverse edge would be a compose
+      # cycle. A designed-PDF request before Paperform is up fails with
+      # a clear 503 from the tool; the standard Paperform render is
+      # unaffected.
+      PAPERFORM_URL: http://paperform-api
+      # Tamper-proofing: Python must not try to write __pycache__ into the
+      # read-only image; HOME points at the /tmp tmpfs so any per-user
+      # cache Chromium/fontconfig wants lands there, not read-only /root.
+      PYTHONDONTWRITEBYTECODE: "1"
+      HOME: /tmp
+    # Tamper-proofing: read-only root filesystem. Audit (see WAT README
+    # "Tamper-proofing"): the API writes no files at runtime — CSV/PDF
+    # reports are built in memory (api/main.py:1357,1369,1409;
+    # reports/tasks.py:7 StringIO; reports/pdf.py:149 returns bytes) and
+    # all state goes to Postgres/Redis. The only writable path it needs
+    # is /tmp (Playwright Chromium temp profile + shared memory, since
+    # --disable-dev-shm-usage is passed at crawler/engine.py:378 and
+    # reports/pdf.py:131). Chromium runs with --no-sandbox already, so
+    # NO cap is needed: CAP_SYS_ADMIN was verified unnecessary, none added.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=512m,noexec,nosuid,nodev"]
+    ports: ["8011:8000"]
+    depends_on:
+      wat-postgres: { condition: service_healthy }
+      wat-redis: { condition: service_started }
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')\""]
+      interval: 10s
+      retries: 12
+      start_period: 20s
+
+  wat-worker:
+    build: ./website-analysis-tool
+    command: celery -A worker.tasks worker -l info --concurrency 2
+    env_file: website-analysis-tool/.env
+    environment:
+      DATABASE_URL: postgresql+psycopg://wat:${WAT_POSTGRES_PASSWORD:?Set WAT_POSTGRES_PASSWORD in .env}@wat-postgres:5432/wat
+      REDIS_URL: redis://wat-redis:6379/0
+      # Same as wat-api: crawls that need a designed PDF reach the
+      # platform Paperform through this URL (no bundled pdf-studio).
+      PAPERFORM_URL: http://paperform-api
+      PYTHONDONTWRITEBYTECODE: "1"
+      HOME: /tmp
+    # Tamper-proofing: same as wat-api — the worker writes no files (all
+    # crawl state is Postgres/Redis rows, worker/tasks.py has no file
+    # writes); /tmp is for the Playwright Chromium temp profile used by
+    # crawler/engine.py:378 (--no-sandbox, so no cap needed).
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=512m,noexec,nosuid,nodev"]
+    depends_on:
+      wat-postgres: { condition: service_healthy }
+      wat-redis: { condition: service_started }
+
+  wat-dashboard:
+    build:
+      context: ./website-analysis-tool/dashboard
+      args:
+        # NEXT_PUBLIC_* is inlined at BUILD time by Next.js; `environment:`
+        # below does NOT reach the build, so the URL must be passed as a
+        # build arg too, or the dashboard keeps calling the default
+        # http://localhost:8010 (the Paperform API) and shows "Failed to fetch".
+        NEXT_PUBLIC_API_URL: http://localhost:8011
+    env_file: website-analysis-tool/.env
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8011
+      # Server-side only: the dashboard proxy (app/api/wat/[...path]/route.js)
+      # reads WAT_API_TOKEN from website-analysis-tool/.env via env_file
+      # above and adds it to WAT API calls. Never NEXT_PUBLIC_*.
+      WAT_API_URL: http://wat-api:8000
+    # Tamper-proofing: read-only root filesystem. The dashboard is a Next.js
+    # standalone server (dashboard/Dockerfile: `node server.js`); it writes
+    # nothing at runtime except the Next.js cache under .next/cache and
+    # /tmp. All fetches use cache: 'no-store' (dashboard/lib/api.js:34),
+    # so the cache tmpfs is a safety net, not a data store. No cap needed:
+    # plain node on port 3000.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=64m,noexec,nosuid,nodev", "/app/.next/cache:size=128m,noexec,nosuid,nodev"]
+    ports: ["3010:3000"]
+    depends_on:
+      wat-api:
+        condition: service_started
+
+  paperform-api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      APP_NAME: Paperform Document Studio
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_URL: ${APP_URL:-http://localhost:8010}
+      APP_KEY: ${APP_KEY:-}
+      LOG_CHANNEL: stderr
+      LOG_LEVEL: warning
+      CACHE_STORE: file
+      SESSION_DRIVER: file
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:8090}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      WAT_API_URL: http://wat-api:8000
+    ports: ["8010:80"]
+    volumes: [api_storage:/var/www/html/storage]
+    restart: unless-stopped
+    depends_on:
+      wat-api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1/api/health') === false ? 1 : 0);"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  paperform-frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8010}
+    ports: ["8090:80"]
+    depends_on:
+      paperform-api: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  api_storage:
+  wat_pgdata:

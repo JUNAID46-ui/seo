@@ -1,0 +1,410 @@
+{
+  "meta": {
+    "cost_modes": {
+      "BALANCED": "Selected paid providers for high-value research.",
+      "FREE_FIRST": "Existing crawler, public official sources, free datasets, authorized no-cost API access.",
+      "PREMIUM": "Expanded licensed providers, deeper research.",
+      "note": "Do not claim the whole system can operate for free without testing actual quotas, access restrictions, and costs."
+    },
+    "evidence_types": {
+      "first_party_gsc": "Clicks/impressions/CTR/position from authorized Google Search Console \u2014 first-party property data only.",
+      "observed_serp": "Ranking URLs, positions and SERP features actually observed in a SERP response.",
+      "provider_estimated": "Search volume, keyword difficulty, CPC, competition estimated by a licensed provider \u2014 never actual performance."
+    },
+    "fallback_chains": {
+      "business_identity": [
+        "official_website",
+        "company_registry",
+        "google_places",
+        "licensed_business_data_provider",
+        "manual_confirmation"
+      ],
+      "note": "A fallback must not silently change the meaning of the data (e.g. estimated keyword volume cannot replace actual Search Console clicks).",
+      "search_intelligence": [
+        "search_console_authorized",
+        "bing_webmaster_authorized",
+        "dataforseo",
+        "unavailable_data_status"
+      ],
+      "website_discovery": [
+        "user_provided_domain",
+        "official_website_search_result",
+        "business_directory_result",
+        "manual_confirmation"
+      ]
+    },
+    "name": "Multi-Source Data Acquisition Engine \u2014 Source Registry",
+    "notes": [
+      "One entry per connector adapter (10). Every entry carries all 18 fields from spec Section 2.",
+      "Quotas are honest deployment caps, not invented provider promises: where the provider publishes a free limit it is stated in rate_limit (PageSpeed 25,000/day, Search Console 1,200 queries/min/project, SEC 10 req/s fair-access); where the provider bills per-request with no free daily cap (Places, DataForSEO) the daily/monthly quotas are OUR OWN caps sized to the 300 businesses/month workload (3000/month scale target). See SourceRegistry.php docblock.",
+      "enabled_status=false for every key-gated source until its key is set in backend/.env. No key exists in this repo; env vars only.",
+      "fallback_sources are the N025 -> N026 fallback chain for that source (spec Section 1)."
+    ],
+    "places_policy": "Places API (New): explicit FieldMask on every request, no wildcard fields; discovery (Text Search) separate from enrichment (Place Details); per-call usage tracked (request count, SKU category, cost estimate, quota consumption, response status, cache status); retention max 30 days \u2014 never a permanent database.",
+    "quality_statuses": [
+      "VERIFIED",
+      "PARTIALLY_VERIFIED",
+      "UNVERIFIED",
+      "CONFLICTING",
+      "STALE",
+      "REJECTED",
+      "NOT_AVAILABLE"
+    ],
+    "review_source_registry": {
+      "integrations": [
+        "authorized Google Business Profile access (via GooglePlacesAdapter when GOOGLE_API_KEY is set)",
+        "approved review platform APIs",
+        "permitted directory APIs",
+        "user-provided review exports",
+        "licensed providers"
+      ],
+      "note": "Do not assume GBP gives unrestricted access to arbitrary businesses' reviews.",
+      "retention_rule": "Do not permanently store third-party review text unless the source terms allow it. Default: aggregates only (aggregate rating + review count + rating source + retrieval date); full text only when retain_full_text=true AND terms_allow_full_text=true."
+    },
+    "source": "acquisition-spec.md Sections 1-4 (Johna, 2026-11-29; prompt truncated at Section 4H)",
+    "version": "1.0.0"
+  },
+  "sources": [
+    {
+      "attribution_requirements": "Google Maps Platform Terms: show 'Powered by Google' attribution wherever Places content is displayed; do not cache Places data.",
+      "authentication_type": "api_key",
+      "base_url": "https://places.googleapis.com/v1",
+      "cost_model": "pay_per_use_free_tier",
+      "daily_quota": 100,
+      "enabled_status": false,
+      "fallback_sources": [
+        "company_registry",
+        "social_discovery"
+      ],
+      "licensing_constraints": "Google Maps Platform Terms of Service. No resale of raw Places data; no Google search-result scraping \u2014 official API only. Explicit FieldMask on every request; no wildcard fields in production. Discovery (Text Search) and enrichment (Place Details) are separate calls.",
+      "monthly_quota": 3000,
+      "priority": 1,
+      "provider": "Google",
+      "rate_limit": "Deployment cap: 10 requests/second. Google bills Places API (New) per 1,000 requests; no published free daily cap \u2014 daily/monthly quotas below are our own caps.",
+      "reliability_score": 0.95,
+      "retention_policy": "Do not retain Places API data for more than 30 days (Google Maps Platform Terms); do NOT treat Places data as an unrestricted permanent database. Adapter cache is per-run only and is never persisted.",
+      "source_id": "google_places",
+      "source_name": "Google Places API (New)",
+      "source_type": "api",
+      "supported_data_types": [
+        "business_identity",
+        "address",
+        "phone",
+        "rating",
+        "reviews_count",
+        "website",
+        "opening_hours"
+      ],
+      "supported_regions": [
+        "global"
+      ]
+    },
+    {
+      "attribution_requirements": "Data: SEC EDGAR (U.S. government public filings).",
+      "authentication_type": "none",
+      "base_url": "https://data.sec.gov",
+      "cost_model": "free",
+      "daily_quota": 10000,
+      "enabled_status": true,
+      "fallback_sources": [
+        "google_places"
+      ],
+      "licensing_constraints": "SEC EDGAR: public domain (U.S. federal government work). OpenCorporates: per OpenCorporates API terms/licensing \u2014 free tier requires an API token, data carries attribution requirements (see https://api.opencorporates.com/documentation); a company missing from a registry is reported as 'not found in this registry', never invented. Registered address is kept separate from operating location.",
+      "monthly_quota": 300000,
+      "priority": 2,
+      "provider": "U.S. Securities and Exchange Commission (SEC) + OpenCorporates",
+      "rate_limit": "10 requests/second (SEC fair-access policy); a declared User-Agent header is required.",
+      "reliability_score": 0.98,
+      "retention_policy": "Public filings may be retained indefinitely; re-fetch for freshness on each run.",
+      "source_id": "company_registry",
+      "source_name": "SEC EDGAR Company Registry",
+      "source_type": "api",
+      "supported_data_types": [
+        "legal_name",
+        "registration_number",
+        "jurisdiction",
+        "registration_status",
+        "incorporation_date",
+        "registered_address",
+        "filings"
+      ],
+      "supported_regions": [
+        "US"
+      ]
+    },
+    {
+      "attribution_requirements": "RDAP data: per the authoritative RDAP server's terms; DNS data is public infrastructure data.",
+      "authentication_type": "none",
+      "base_url": "https://rdap.org",
+      "cost_model": "free",
+      "daily_quota": 1000,
+      "enabled_status": true,
+      "fallback_sources": [
+        "website_crawler"
+      ],
+      "licensing_constraints": "RDAP is preferred over legacy WHOIS \u2014 no WHOIS scraping is implemented. DNS/hosting is NOT proof of company ownership.",
+      "monthly_quota": 30000,
+      "priority": 3,
+      "provider": "RDAP (rdap.org) + public DNS + TLS",
+      "rate_limit": "Deployment cap: 10 requests/second. RDAP and DNS lookups are free with no key.",
+      "reliability_score": 0.85,
+      "retention_policy": "DNS records cached per TTL; registration data re-fetched per run.",
+      "source_id": "domain_dns",
+      "source_name": "Domain + DNS Intelligence (RDAP/DNS/TLS)",
+      "source_type": "api",
+      "supported_data_types": [
+        "domain_registration",
+        "dns_records",
+        "tls_certificate",
+        "http_headers",
+        "redirect_chain"
+      ],
+      "supported_regions": [
+        "global"
+      ]
+    },
+    {
+      "attribution_requirements": "Crawl data comes from the business's own public website, fetched with permission.",
+      "authentication_type": "none_local_service",
+      "base_url": "http://localhost:8000",
+      "cost_model": "free_self_hosted",
+      "daily_quota": 1000,
+      "enabled_status": true,
+      "fallback_sources": [
+        "social_discovery",
+        "common_crawl"
+      ],
+      "licensing_constraints": "Crawl only sites the business owns or has the owner's permission to audit (confirm_permission: true is always sent). Unreachable service returns a clearly-flagged fallback, never live data.",
+      "monthly_quota": 30000,
+      "priority": 4,
+      "provider": "Website Analysis Tool (self-hosted FastAPI service)",
+      "rate_limit": "Deployment cap: 1 concurrent crawl (Celery worker default). Every crawl sends confirm_permission: true.",
+      "reliability_score": 0.9,
+      "retention_policy": "Crawl results retained per run; delete on business request.",
+      "source_id": "website_crawler",
+      "source_name": "Website Analysis Tool (local crawler service)",
+      "source_type": "service",
+      "supported_data_types": [
+        "website_structure",
+        "seo",
+        "technical",
+        "issues",
+        "root_causes",
+        "performance"
+      ],
+      "supported_regions": [
+        "global"
+      ]
+    },
+    {
+      "attribution_requirements": "Data: PageSpeed Insights / Chrome UX Report (Google).",
+      "authentication_type": "api_key",
+      "base_url": "https://www.googleapis.com/pagespeedonline/v5",
+      "cost_model": "free",
+      "daily_quota": 25000,
+      "enabled_status": false,
+      "fallback_sources": [
+        "website_crawler"
+      ],
+      "licensing_constraints": "Google APIs Terms of Service; CrUX data under CC BY 4.0. Lab-only data counts as Likely confidence, never Confirmed.",
+      "monthly_quota": 750000,
+      "priority": 5,
+      "provider": "Google",
+      "rate_limit": "25,000 requests/day (Google published free quota for the PageSpeed Insights API).",
+      "reliability_score": 0.95,
+      "retention_policy": "CrUX field data covers a rolling 28-day window; lab data may be cached per run.",
+      "source_id": "pagespeed",
+      "source_name": "PageSpeed Insights API",
+      "source_type": "api",
+      "supported_data_types": [
+        "performance",
+        "crux_field_data",
+        "lighthouse_lab"
+      ],
+      "supported_regions": [
+        "global"
+      ]
+    },
+    {
+      "attribution_requirements": "Data: Google Search Console \u2014 first-party data, authorized properties only.",
+      "authentication_type": "oauth2_service_account",
+      "base_url": "https://www.googleapis.com/webmasters/v3",
+      "cost_model": "free",
+      "daily_quota": 10000,
+      "enabled_status": false,
+      "fallback_sources": [
+        "bing_webmaster",
+        "website_crawler"
+      ],
+      "licensing_constraints": "Google Search Console API Terms. FIRST-PARTY ONLY: query a property only when the business authorized it (explicit $authorized flag); unauthorized calls return 'failed / not authorized', never data. When authorization is unavailable the adapter marks the data NOT_AVAILABLE and never estimates clicks/impressions.",
+      "monthly_quota": 300000,
+      "priority": 6,
+      "provider": "Google",
+      "rate_limit": "1,200 queries/minute per project (Google published quota for the Search Console API).",
+      "reliability_score": 0.98,
+      "retention_policy": "First-party data: retain only while the business authorization is active; delete on revocation.",
+      "source_id": "search_console",
+      "source_name": "Google Search Console API",
+      "source_type": "api",
+      "supported_data_types": [
+        "search_queries",
+        "clicks",
+        "impressions",
+        "ctr",
+        "position"
+      ],
+      "supported_regions": [
+        "global"
+      ]
+    },
+    {
+      "attribution_requirements": "Data: Bing Webmaster Tools.",
+      "authentication_type": "api_key",
+      "base_url": "https://ssl.bing.com/webmaster/api.svc/json",
+      "cost_model": "free",
+      "daily_quota": 1000,
+      "enabled_status": false,
+      "fallback_sources": [
+        "search_console"
+      ],
+      "licensing_constraints": "Bing Webmaster API Terms of Use. First-party data: query only sites the business has verified in Bing Webmaster Tools. Current REST API only \u2014 no legacy SOAP/POX. All Bing metrics are labelled Bing-specific and are never merged with Google metrics without identifying the engine.",
+      "monthly_quota": 30000,
+      "priority": 7,
+      "provider": "Microsoft Bing",
+      "rate_limit": "Deployment cap: 10 requests/second. Microsoft publishes no hard free daily cap for this API \u2014 daily/monthly quotas below are our own caps.",
+      "reliability_score": 0.9,
+      "retention_policy": "Cache up to 30 days; re-fetch per run.",
+      "source_id": "bing_webmaster",
+      "source_name": "Bing Webmaster API",
+      "source_type": "api",
+      "supported_data_types": [
+        "site_stats",
+        "url_traffic",
+        "crawl_stats"
+      ],
+      "supported_regions": [
+        "global"
+      ]
+    },
+    {
+      "attribution_requirements": "Data: DataForSEO.",
+      "authentication_type": "basic_auth",
+      "base_url": "https://api.dataforseo.com/v3",
+      "cost_model": "pay_as_you_go",
+      "daily_quota": 100,
+      "enabled_status": false,
+      "fallback_sources": [
+        "common_crawl",
+        "website_crawler"
+      ],
+      "licensing_constraints": "DataForSEO Terms of Service. SERP data is licensed for the customer's own reporting only; do not resell raw SERP data. Every metric stores provider + methodology + evidence type (observed_serp vs provider_estimated vs first_party_gsc). Estimated metrics are never presented as actual website performance. No unauthorized SERP scraping.",
+      "monthly_quota": 3000,
+      "priority": 8,
+      "provider": "DataForSEO",
+      "rate_limit": "Provider default rate limits apply per endpoint (see DataForSEO docs); deployment cap 100 requests/minute. No free tier \u2014 every call is billed.",
+      "reliability_score": 0.9,
+      "retention_policy": "Cache SERP data up to 30 days; re-fetch per run.",
+      "source_id": "dataforseo",
+      "source_name": "DataForSEO Labs / SERP / Keywords",
+      "source_type": "api",
+      "supported_data_types": [
+        "serp_results",
+        "keyword_data",
+        "competitor_domains",
+        "search_volume",
+        "keyword_difficulty",
+        "cpc",
+        "competition",
+        "serp_features"
+      ],
+      "supported_regions": [
+        "global"
+      ]
+    },
+    {
+      "attribution_requirements": "Data: Common Crawl (CC index).",
+      "authentication_type": "none",
+      "base_url": "https://index.commoncrawl.org",
+      "cost_model": "free",
+      "daily_quota": 1000,
+      "enabled_status": true,
+      "fallback_sources": [
+        "website_crawler"
+      ],
+      "licensing_constraints": "Common Crawl Terms of Use. Historical captures may be stale \u2014 always carry the capture timestamp as provenance. Historical snapshots are marked historical with collection id + capture timestamp and are never proof of current status. Used only when it materially improves the analysis (adapter takes a $needed flag).",
+      "monthly_quota": 30000,
+      "priority": 9,
+      "provider": "Common Crawl Foundation",
+      "rate_limit": "Deployment cap: 10 requests/second. The index API is free with no key; be polite and keep request volume low.",
+      "reliability_score": 0.85,
+      "retention_policy": "Capture metadata may be cached; archived page content per Common Crawl terms.",
+      "source_id": "common_crawl",
+      "source_name": "Common Crawl Index API",
+      "source_type": "api",
+      "supported_data_types": [
+        "historical_captures",
+        "archived_pages"
+      ],
+      "supported_regions": [
+        "global"
+      ]
+    },
+    {
+      "attribution_requirements": "Links only \u2014 profile content remains on the social platform; link out to the platform.",
+      "authentication_type": "none",
+      "base_url": "n/a \u2014 target is the business's own homepage (URL varies per business)",
+      "cost_model": "free",
+      "daily_quota": 1000,
+      "enabled_status": true,
+      "fallback_sources": [
+        "google_places"
+      ],
+      "licensing_constraints": "No social-platform scraping, no private-profile access, no auth bypass, no browser automation to evade limits. Platforms: Facebook, Instagram, LinkedIn, YouTube, TikTok, X. Only permitted public info (URL, public name/description/category, website link, follower count only if officially accessible).",
+      "monthly_quota": 30000,
+      "priority": 10,
+      "provider": "Official website + Wikipedia (public pages)",
+      "rate_limit": "Deployment cap: 10 requests/second (homepage fetches only).",
+      "reliability_score": 0.8,
+      "retention_policy": "Link lists may be cached per run; re-check on each run.",
+      "source_id": "social_discovery",
+      "source_name": "Social Profile Discovery (official website + Wikipedia links)",
+      "source_type": "api",
+      "supported_data_types": [
+        "social_profiles"
+      ],
+      "supported_regions": [
+        "global"
+      ]
+    },
+    {
+      "attribution_requirements": "Reviews come from the configured provider's terms (none wired).",
+      "authentication_type": "api_key",
+      "base_url": "n/a \u2014 no review provider is wired",
+      "cost_model": "not_configured",
+      "daily_quota": 0,
+      "enabled_status": false,
+      "fallback_sources": [
+        "google_places"
+      ],
+      "licensing_constraints": "Integrations: authorized Google Business Profile access, approved review platform APIs, permitted directory APIs, user-provided review exports, licensed providers. Do NOT assume GBP gives unrestricted review access. Do NOT permanently store third-party review text unless the source terms allow it \u2014 otherwise aggregates only + the retention rule applied. Every record keeps rating source + retrieval date.",
+      "monthly_quota": 0,
+      "priority": 11,
+      "provider": "None wired yet",
+      "rate_limit": "No provider wired \u2014 no calls are made.",
+      "reliability_score": 0.5,
+      "retention_policy": "No review data is stored until a provider is wired.",
+      "source_id": "review_sources",
+      "source_name": "Review Sources (no provider wired yet)",
+      "source_type": "api",
+      "supported_data_types": [
+        "reviews",
+        "ratings",
+        "aggregate_rating",
+        "review_count"
+      ],
+      "supported_regions": [
+        "global"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,471 @@
+{
+ "_comment": "WAT manifest contract — example mapping from Website Analysis Tool outputs to N020 report manifest fields. See backend/app/Support/Pipeline/WatManifestMapper.php (authoritative) and the tool's api/main.py + db/models.py. 'wat_source' is 'live' when the tool service answered, 'fallback' when the flagged sample below was used instead (never live data). WAT v3: SEO Spider (api/spider.py), site_quality checks (checks/site_quality), audit signals (migration deaac81a81d0), designed PDF (reports/paperform.py via the platform Paperform, PAPERFORM_URL=http://paperform-api).",
+ "audit_signals": {
+  "migration": "deaac81a81d0_spider_data_and_audit_signals.py (applies at wat-api startup: alembic upgrade head)",
+  "new_columns": "pages.og, pages.heads, pages.flags, pages.res, pages.nap, pages.headers (all JSON); new table page_html (id, crawl_id, url, html zlib-compressed LargeBinary) for Custom Search / Custom Extraction.",
+  "root_cause_change": "scoring/root_cause.py adds the sitemap-two-systems cause (keys sitemap-conflict + sitemap-stale-files + sitemap-dirty + robots-sitemap-wrong + missing-from-sitemap). Confirmation threshold unchanged (>= 0.85 with direct evidence).",
+  "spider_modes": "Spider mode (default): follow internal links from the start URL. List mode: CrawlIn.list_urls — fetch exactly those URLs, follow no links. Both send confirm_permission: true.",
+  "verification_change": "scoring/verification.py: error-URL re-checks now run up to 6 in parallel (asyncio), capped at 500 URLs (was sequential, cap 200). Confidence mapping unchanged (Confirmed 0.90 / Likely 0.65 / Needs manual check 0.40)."
+ },
+ "manifest_fields": {
+  "business": {
+   "company_name": "",
+   "website": "example.com"
+  },
+  "chart_datasets": [
+   {
+    "chart_palette": "standard",
+    "id": "issues-by-priority",
+    "labels": [
+     "Critical",
+     "Quick win",
+     "Strategic",
+     "Nice to have"
+    ],
+    "title": "Issues by priority category",
+    "type": "bar",
+    "values": [
+     1,
+     5,
+     3,
+     2
+    ]
+   },
+   {
+    "chart_palette": "standard",
+    "id": "site-inventory",
+    "labels": [
+     "Crawled",
+     "Indexable",
+     "Redirects",
+     "Errors",
+     "In sitemap"
+    ],
+    "title": "Site inventory",
+    "type": "bar",
+    "values": [
+     120,
+     98,
+     6,
+     4,
+     110
+    ]
+   },
+   {
+    "chart_palette": "standard",
+    "id": "pages-by-status",
+    "labels": [
+     "2xx"
+    ],
+    "title": "Pages by status code",
+    "type": "pie",
+    "values": [
+     2
+    ]
+   }
+  ],
+  "designed_pdf": {
+   "available": true,
+   "options": {
+    "accent": "#1F4BD8",
+    "chart_palette": "brand",
+    "cover_style": "template",
+    "paper": "A4",
+    "template_id": "northstar",
+    "typography": "Modern Sans"
+   },
+   "path": "storage/app/intelligence/runs/run-.../report-designed.pdf",
+   "source": "live"
+  },
+  "document": {
+   "category": "seo",
+   "template_id": null,
+   "title": "Website Technical Audit: example.com"
+  },
+  "evidence": [
+   {
+    "confidence": 0.9,
+    "field": "finding",
+    "id": "ev-1",
+    "source": "website_analysis_tool",
+    "value": "finding-1"
+   }
+  ],
+  "findings": [
+   {
+    "affected_pages": [
+     "https://example.com/services/a",
+     "https://example.com/services/b"
+    ],
+    "audit_signal_group": null,
+    "effort": 1,
+    "evidence_confidence": 0.9,
+    "evidence_confidence_label": "Confirmed",
+    "id": "finding-1",
+    "impact": 4,
+    "key": "title-missing",
+    "module": "On-page",
+    "site_quality": false,
+    "template_fix": true,
+    "title": "2 pages have no title",
+    "wat_category": "Quick win",
+    "wat_priority": 12.0
+   },
+   {
+    "affected_pages": [
+     "https://example.com/"
+    ],
+    "audit_signal_group": "sitemaps",
+    "effort": 1,
+    "evidence_confidence": 0.9,
+    "evidence_confidence_label": "Confirmed",
+    "id": "finding-2",
+    "impact": 4,
+    "key": "sitemap-conflict",
+    "module": "Indexability",
+    "site_quality": true,
+    "title": "2 sitemap systems are live at once: WordPress core, Rank Math",
+    "wat_category": "Critical",
+    "wat_priority": 16.0
+   }
+  ],
+  "root_causes": [
+   {
+    "confidence": 0.65,
+    "confidence_label": "Likely",
+    "id": "root-cause-1",
+    "key": "template-gap-2",
+    "resolves": [
+     "title-missing"
+    ],
+    "title": "The \"/services/ pages\" template does not output: title tag",
+    "wat_rank": 5.6
+   }
+  ],
+  "sections": [
+   {
+    "body": "Website audit of example.com. Health score 82 / 100. 120 pages crawled, 98 indexable, 4 error pages, 6 redirects.",
+    "evidence_refs": [],
+    "heading": "Executive summary"
+   },
+   {
+    "body": "Health score 82 / 100 across 120 crawled pages.",
+    "evidence_refs": [],
+    "heading": "Site health"
+   },
+   {
+    "body": "1 findings from the Website Analysis Tool.",
+    "evidence_refs": [
+     "ev-1"
+    ],
+    "heading": "Technical findings"
+   },
+   {
+    "body": "1 root causes, each with evidence and fix steps.",
+    "evidence_refs": [],
+    "heading": "Root causes"
+   },
+   {
+    "body": "https://example.com/ — CrUX field: AVERAGE, Lighthouse lab score 74. CrUX field data counts as Confirmed; lab-only data counts as Likely.",
+    "evidence_refs": [],
+    "heading": "Performance"
+   },
+   {
+    "body": "Search Console property sc-domain:example.com — 340 page/query rows.",
+    "evidence_refs": [],
+    "heading": "Search visibility"
+   },
+   {
+    "body": "Recommendations ranked by the graph priority score (N019). WAT priority is shown as a label only.",
+    "evidence_refs": [],
+    "heading": "Action plan"
+   }
+  ],
+  "spider": {
+   "available": true,
+   "external_links": 0,
+   "images": 210,
+   "mode": "spider",
+   "pages": 120,
+   "source": "live"
+  },
+  "wat_source": "live"
+ },
+ "priority_formulas": {
+  "graph_priority_n019": {
+   "formula": "score = 0.35 x impact + 0.25 x urgency + 0.25 x confidence + 0.15 x (1 - effort), all inputs normalised to 0-1 (WAT 1-5 impact/effort divided by 5)",
+   "role": "THE ordering for RankedRecommendation[] in the manifest",
+   "source": "Report_Intelligence_Graph.html, node N019"
+  },
+  "wat_priority": {
+   "categories": {
+    "Critical": "impact >= 5",
+    "Nice to have": "otherwise",
+    "Quick win": "impact >= 3 and effort <= 2",
+    "Strategic": "impact >= 3"
+   },
+   "formula": "Priority = (Impact x pages weight x page importance) / Effort; pages weight = 1 + log10(pages affected); page importance from crawl depth + GSC clicks",
+   "role": "INPUT SIGNAL ONLY — carried as wat_priority / wat_category labels on findings and recommendations; never used to order RankedRecommendation[]",
+   "source": "Website Analysis Tool scoring/priority.py"
+  }
+ },
+ "site_quality": {
+  "groups": {
+   "content": [
+    "content-leak"
+   ],
+   "development": [
+    "version-mismatch-*",
+    "recaptcha-everywhere",
+    "maps-embed",
+    "third-party-heavy"
+   ],
+   "geo": [
+    "ai-bots-blocked",
+    "llms-txt",
+    "entity-sameas"
+   ],
+   "headings": [
+    "heading-before-h1",
+    "heading-in-chrome",
+    "h2-repeated"
+   ],
+   "images-urls": [
+    "alt-quality",
+    "url-year",
+    "url-format"
+   ],
+   "local-nap": [
+    "nap-phones",
+    "nap-hours",
+    "nap-address",
+    "nap-zip-lists",
+    "schema-localbusiness-incomplete"
+   ],
+   "og-brand": [
+    "og-missing",
+    "og-type-article",
+    "brand-inconsistent"
+   ],
+   "security": [
+    "security-headers",
+    "server-versions"
+   ],
+   "sitemaps": [
+    "sitemap-conflict",
+    "robots-sitemap-broken",
+    "robots-sitemap-wrong",
+    "sitemap-stale-files"
+   ]
+  },
+  "source": "Website Analysis Tool v3 checks/site_quality/__init__.py — runs with every crawl; each issue is an ordinary Issue row, tagged site_quality=true + audit_signal_group on the finding.",
+  "verification": "Same N014 rule as every other finding: verified only with >= 1 independent SUPPORTS at confidence >= 0.8 and no unresolved CONTRADICTS. A site_quality issue is not verified just because the check ran."
+ },
+ "tool_output_example": {
+  "designed_pdf": {
+   "endpoint": "GET /api/crawls/{id}/report-designed.pdf?template_id=northstar&cover_style=template&accent=%231F4BD8&typography=Modern+Sans&chart_palette=brand&status=none&paper=A4",
+   "note": "Bytes are fetched at N022 by IntelligenceRunner and saved as report-designed.pdf beside report.pdf; the manifest carries availability + options only, never the bytes.",
+   "options_endpoint": "GET /api/pdf-studio/options",
+   "rendered_by": "The tool POSTs crawl data to a Paperform service over HTTP (PAPERFORM_URL). In the merged platform that is the platform's own Paperform API (http://paperform-api in compose / host 8000) — never the tool's bundled pdf-studio/ copy, which is excluded from the platform copy. The platform manifest keeps STANDARD_CHART_COLORS for its own charts; chart_palette here is the WAT report's own choice."
+  },
+  "issues_example": [
+   {
+    "category": "Quick win",
+    "confidence": "Confirmed",
+    "detail": "Pages without a <title> cannot rank properly.",
+    "effort": 1,
+    "evidence": {},
+    "fix": "Add a unique descriptive title to each page.",
+    "impact": 4,
+    "key": "title-missing",
+    "module": "On-page",
+    "pages": [
+     "https://example.com/services/a",
+     "https://example.com/services/b"
+    ],
+    "priority": 12.0,
+    "severity": "high",
+    "source": "Crawler",
+    "templates": {
+     "all": [],
+     "fix": [
+      {
+       "hits": 2,
+       "id": 2,
+       "name": "/services/ pages",
+       "pattern": "/services/*",
+       "total": 6
+      }
+     ]
+    },
+    "title": "2 pages have no title"
+   }
+  ],
+  "root_causes_example": [
+   {
+    "confidence": "Likely",
+    "effort": 2,
+    "evidence": [
+     {
+      "Missing": "title tag",
+      "Of": 6,
+      "Pages affected": 2
+     }
+    ],
+    "fix_steps": [
+     "Open the template that renders /services/* and add a title tag."
+    ],
+    "impact": 4,
+    "issue_keys": [
+     "title-missing"
+    ],
+    "key": "template-gap-2",
+    "mechanism": "When the same element is missing on most pages of one template, the cause is the template file, not the individual pages.",
+    "pages_affected": 6,
+    "rank": 5.6,
+    "summary": "6 pages use this template. Editing that one template file fixes the issue on all of them.",
+    "title": "The \"/services/ pages\" template does not output: title tag"
+   }
+  ],
+  "site_quality_issue_example": {
+   "category": "Critical",
+   "confidence": "Confirmed",
+   "detail": "Two generators publish separate sitemaps with different URL lists.",
+   "effort": 1,
+   "evidence": {
+    "files": []
+   },
+   "fix": "Keep one system (normally the SEO plugin).",
+   "impact": 4,
+   "key": "sitemap-conflict",
+   "module": "Indexability",
+   "pages": [
+    "https://example.com/sitemap.xml"
+   ],
+   "priority": 16.0,
+   "severity": "high",
+   "source": "Crawler",
+   "templates": {
+    "all": [],
+    "fix": []
+   },
+   "title": "2 sitemap systems are live at once: WordPress core, Rank Math"
+  },
+  "spider_page_example": {
+   "addresses": [],
+   "canonical": "self",
+   "content_type": "text/html",
+   "csp": false,
+   "depth": 0,
+   "flags": [],
+   "generator": "",
+   "h1": [
+    "Example"
+   ],
+   "h1_count": 1,
+   "h2_count": 2,
+   "heavy": [],
+   "hours": [],
+   "hreflang": [],
+   "hsts": true,
+   "images": 2,
+   "images_no_alt": 0,
+   "indexable": true,
+   "inlinks": 11,
+   "meta_len": 120,
+   "note": "Audit-signal fields (og, heads, flags, res, nap, headers) come from Page columns added by migration deaac81a81d0; custom search/extraction (POST .../spider/custom) runs over the stored compressed HTML (page_html), no page is re-fetched.",
+   "og_site_name": "",
+   "og_title": "",
+   "og_type": "website",
+   "outlinks": 8,
+   "phones": [],
+   "referrer": true,
+   "response_ms": 320,
+   "schema": [],
+   "schema_invalid": false,
+   "scripts": 3,
+   "server": "",
+   "source": "crawl",
+   "status": 200,
+   "template": "Homepage",
+   "third_party": 1,
+   "title": "Example — Home",
+   "title_len": 14,
+   "url": "https://example.com/",
+   "words": 640,
+   "xcto": true
+  },
+  "summary": {
+   "diff": {
+    "changed": [],
+    "fixed": [
+     "Old redirect chain"
+    ],
+    "new": [
+     "2 pages have no title"
+    ],
+    "previous_crawl": 41
+   },
+   "gsc": {
+    "inspections": [],
+    "property": "sc-domain:example.com",
+    "rows": 340
+   },
+   "id": 42,
+   "psi": [
+    {
+     "field": {
+      "metrics": [
+       {
+        "category": "NEEDS_IMPROVEMENT",
+        "metric": "LCP",
+        "p75": 2.8,
+        "unit": "ms"
+       }
+      ],
+      "overall": "AVERAGE"
+     },
+     "lab": {
+      "opportunities": [],
+      "score": 74
+     },
+     "strategy": "mobile",
+     "url": "https://example.com/"
+    }
+   ],
+   "site": {
+    "cms": "WordPress",
+    "domain": "example.com",
+    "start_url": "https://example.com"
+   },
+   "stats": {
+    "counts": {
+     "Critical": 1,
+     "Nice to have": 2,
+     "Quick win": 5,
+     "Strategic": 3
+    },
+    "health": 82,
+    "root_causes": 3
+   },
+   "status": "done",
+   "totals": {
+    "crawled": 120,
+    "errors": 4,
+    "indexable": 98,
+    "redirects": 6,
+    "sitemap": 110,
+    "templates": 5
+   }
+  }
+ },
+ "verification_confidence": {
+  "graph_rule": "A claim is VERIFIED only with >= 1 independent SUPPORTS at confidence >= 0.8 and no unresolved CONTRADICTS. Only 'Confirmed' tool evidence can verify a claim on its own. CrUX field data counts as Confirmed; Lighthouse lab-only data counts as Likely.",
+  "mapping": {
+   "Confirmed": 0.9,
+   "Likely": 0.65,
+   "Needs manual check": 0.4
+  },
+  "root_cause_rule": "Root cause is CONFIRMED only with rule match + direct evidence + confidence >= 0.85; otherwise INFERRED ('Likely cause, not yet confirmed'). v3 adds the sitemap-two-systems cause under the same rule."
+ }
+}
