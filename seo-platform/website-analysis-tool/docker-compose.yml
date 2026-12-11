@@ -46,7 +46,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://wat:${POSTGRES_PASSWORD}@postgres:5432/wat
       REDIS_URL: redis://redis:6379/0
-      CORS_ORIGINS: http://localhost:3000
+      CORS_ORIGINS: http://localhost:${WAT_DASHBOARD_PORT:-3000}
       PAPERFORM_URL: http://paperform-api
       # Tamper-proofing: Python must not try to write __pycache__ into the
       # read-only image (harmless if it does, but noisy); HOME points at
