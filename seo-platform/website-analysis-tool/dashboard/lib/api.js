@@ -49,6 +49,10 @@ export async function api(path, opts = {}) {
   try {
     const r = await fetch(API + path, { ...rest, signal: ctrl.signal, headers: { 'content-type': 'application/json', ...(rest.headers || {}) }, cache: 'no-store' });
     const d = await r.json().catch(() => ({}));
+    if (r.status === 401 && d.code === 'login_required' && typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+      // Multi-user mode and no (or an expired) session: go to the login page.
+      window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+    }
     if (!r.ok) throw new Error(errorText(d.detail) || `API error ${r.status}`);
     return d;
   } catch (e) {

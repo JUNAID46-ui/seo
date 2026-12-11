@@ -52,6 +52,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from api.appsettings import eff
 from api.grounding import data_numbers, ungrounded
 from api.chat import CATEGORY_ORDER, CrawlData, ai_configured, ai_model
 from config import settings
@@ -490,11 +491,11 @@ def call_review_model(packed: str, site: str, crawl_id: int, post=None) -> dict 
             {"role": "user", "content": "Write the review as JSON only, following the schema in the system prompt."},
         ],
     }
-    url = settings.ai_api_url.rstrip("/")
+    url = str(eff.ai_api_url or "").rstrip("/")
     url = url if url.endswith("/chat/completions") else url + "/chat/completions"
     try:
         if post is None:
-            r = httpx.post(url, json=body, headers={"Authorization": f"Bearer {settings.ai_api_key}"},
+            r = httpx.post(url, json=body, headers={"Authorization": f"Bearer {eff.ai_api_key}"},
                            timeout=httpx.Timeout(REVIEW_MODEL_TIMEOUT, connect=REVIEW_MODEL_CONNECT_TIMEOUT))
             r.raise_for_status()
             payload = r.json()

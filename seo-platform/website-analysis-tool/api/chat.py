@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
+from api.appsettings import eff
 from api.grounding import data_numbers, ungrounded
 from api.linking import is_linking_request, linking_chat_answer
 from api.content_export import content_export_chat_answer, is_content_export_request
@@ -1204,13 +1205,16 @@ DATA (JSON):
 
 
 def ai_configured() -> bool:
-    return bool(settings.ai_api_key.strip())
+    return bool(str(eff.ai_api_key or "").strip())
+
+
+def default_model_for(url: str) -> str:
+    return "gemini-3.6-flash" if "generativelanguage.googleapis.com" in (url or "") else "gpt-4o-mini"
 
 
 def ai_model() -> str:
-    if settings.ai_api_model.strip():
-        return settings.ai_api_model.strip()
-    return "gemini-3.6-flash" if "generativelanguage.googleapis.com" in settings.ai_api_url else "gpt-4o-mini"
+    model = str(eff.ai_api_model or "").strip()
+    return model or default_model_for(str(eff.ai_api_url or ""))
 
 
 # ---------------------------------------------------------------- one-line statements
@@ -1352,7 +1356,7 @@ def _provider_message(r) -> str:
     except Exception:  # noqa: BLE001
         msg = r.text
     msg = _collapse(str(msg or ""))
-    key = settings.ai_api_key or ""
+    key = str(eff.ai_api_key or "")
     if len(key) >= 8:  # real keys are long; masking a 1-letter test key would mangle words
         msg = msg.replace(key, "***")
     return msg[:200]
@@ -1379,34 +1383,55 @@ def _describe_ai_error(exc: Exception) -> str:
     return f"{type(exc).__name__}"
 
 
-def _call_model(url: str, body: dict, post=None, timeout: float = MODEL_CALL_TIMEOUT) -> str | None:
-    """One model call. Returns the reply text, or None on any failure.
-    The reason for a failure is logged and kept for last_ai_error().
+def _call_model_raw(url: str, body: dict, post=None, timeout: float = MODEL_CALL_TIMEOUT, key: str | None = None) -> dict | None:
+    """One model call. Returns the assistant message dict, or None on any
+    failure. The reason is logged and kept for last_ai_error(); the HTTP
+    status of a rejected request is kept in _ai_state.status.
 
     ``timeout`` bounds the read (the model generating); the connect phase
     is capped at 10 s, because a scalar httpx timeout applies the same
     value to every phase, so a slow connect could otherwise eat the whole
     budget before the model even starts answering."""
     _ai_state.error = None
+    _ai_state.status = None
     try:
         if post is None:
-            r = httpx.post(url, json=body, headers={"Authorization": f"Bearer {settings.ai_api_key}"},
+            r = httpx.post(url, json=body, headers={"Authorization": f"Bearer {key or eff.ai_api_key}"},
                            timeout=httpx.Timeout(timeout, connect=MODEL_CONNECT_TIMEOUT))
             r.raise_for_status()
             payload = r.json()
         else:
             payload = post(url, body)
-        content = payload["choices"][0]["message"]["content"]
-        if isinstance(content, list):
-            content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
-        content = (content or "").strip()
-        if not content:
-            _ai_state.error = "the AI provider sent an empty reply"
-        return content or None
+        msg = payload["choices"][0]["message"]
+        if not isinstance(msg, dict):
+            raise TypeError("message is not an object")
+        return msg
     except Exception as exc:  # noqa: BLE001  any provider failure falls back to the rule engine
+        if isinstance(exc, httpx.HTTPStatusError):
+            _ai_state.status = exc.response.status_code
         _ai_state.error = _describe_ai_error(exc)
         log.warning("AI chat call to %s failed: %s", urlsplit(url).netloc, _ai_state.error)
         return None
+
+
+def _call_model(url: str, body: dict, post=None, timeout: float = MODEL_CALL_TIMEOUT, key: str | None = None) -> str | None:
+    """One model call. Returns the reply text, or None on any failure.
+    The reason for a failure is logged and kept for last_ai_error()."""
+    msg = _call_model_raw(url, body, post, timeout=timeout, key=key)
+    if msg is None:
+        return None
+    content = msg.get("content")
+    if isinstance(content, list):
+        content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+    content = (content or "").strip()
+    if not content:
+        _ai_state.error = "the AI provider sent an empty reply"
+    return content or None
+
+
+def tools_enabled() -> bool:
+    v = eff.ai_tools
+    return v if isinstance(v, bool) else str(v).strip().lower() not in ("0", "false", "off", "no", "")
 
 
 def ai_answer(d: CrawlData, messages: list[Msg], post=None) -> str | None:
@@ -1418,18 +1443,33 @@ def ai_answer(d: CrawlData, messages: list[Msg], post=None) -> str | None:
     one-line summary when even that is not possible)."""
     _ai_state.error = None
     _ai_state.packed = None
+    _ai_state.sources = None
     if not ai_configured():
         return None
     question = messages[-1].content
     statement = is_statement_request(question)
+    url = str(eff.ai_api_url or "").rstrip("/")
+    url = url if url.endswith("/chat/completions") else url + "/chat/completions"
+    if not statement and tools_enabled() and getattr(d, "_use_db", lambda: False)():
+        from api.chat_tools import tool_answer
+
+        history = [{"role": m.role, "content": m.content} for m in messages[-12:]]
+        res = tool_answer(d, history, url, ai_model(), lambda u, b: _call_model_raw(u, b, post))
+        if res:
+            _ai_state.packed = res["evidence"]
+            _ai_state.sources = res["sources"]
+            return res["text"]
+        # A provider that does not support tools answers 400/422: use the
+        # packed digest instead. Any other failure (key, quota, timeout)
+        # would fail the same way again, so go straight to the rule engine.
+        if getattr(_ai_state, "status", None) not in (400, 422):
+            return None
     page = d.find_page(question)
     packed = packed_chat_json(d, page=page, budget=CHAT_DIGEST_BUDGET)
     _ai_state.packed = packed
     system = SYSTEM.format(site=d.domain, data=packed)
     if statement:
         system += "\n\n" + STATEMENT_RULE
-    url = settings.ai_api_url.rstrip("/")
-    url = url if url.endswith("/chat/completions") else url + "/chat/completions"
     history = [{"role": m.role, "content": m.content} for m in messages[-12:]]
     body = {
         "model": ai_model(),
@@ -1481,7 +1521,7 @@ def actions_for(d: CrawlData, question: str) -> list[dict]:
 @router.get("/api/ai/status")
 def ai_status():
     return {"configured": ai_configured(), "model": ai_model() if ai_configured() else None,
-            "provider": "Gemini" if "generativelanguage.googleapis.com" in settings.ai_api_url else "OpenAI-compatible"}
+            "provider": "Gemini" if "generativelanguage.googleapis.com" in str(eff.ai_api_url or "") else "OpenAI-compatible"}
 
 
 def _fallback_note() -> str | None:
@@ -1516,8 +1556,12 @@ def chat(crawl_id: int, body: ChatIn, s: Session = Depends(db)):
         # ai_answer falls back to the deterministic one-liner itself when the model
         # cannot produce a sentence; label that as the rules path, not AI.
         mode = "rules" if statement and text == rule_one_line(d) else "ai"
+        tool_sources = getattr(_ai_state, "sources", None) if mode == "ai" else None
         out = {"answer": text, "mode": mode, "model": ai_model() if mode == "ai" else None,
-               "sources": [], "actions": actions_for(d, question)}
+               "sources": sorted({x["ref"] for x in tool_sources if x["ref"].startswith("http")}) if tool_sources else [],
+               "actions": actions_for(d, question)}
+        if tool_sources:
+            out["tool_calls"] = tool_sources
         packed = getattr(_ai_state, "packed", None)
         if mode == "ai" and packed:
             # The model is told to use only the DATA; check it did. Figures it

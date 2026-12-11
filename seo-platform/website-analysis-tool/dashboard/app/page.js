@@ -85,7 +85,8 @@ export default function Sites() {
   const histPageCount = Math.max(1, Math.ceil(histTotal / PAGE_SIZE));
   return (
     <Frame
-      rail={<div className="rail-group"><Link href="/" className="on"><span>All sites</span><span className="c">{sites?.length ?? ''}</span></Link><Link href="/new"><span>New audit</span><span className="k">n</span></Link><Link href="/spider"><span>SEO Spider</span></Link>{STUDIO && <a href={STUDIO} target="_blank" rel="noopener noreferrer"><span>PDF Studio</span></a>}</div>}
+      nav="sites"
+      rail={null}
       crumb={<b>All sites</b>}
       actions={<><ThemeToggle /><Link className="btn solid" href="/new">New audit</Link></>}
       status={<span>{sites ? plural(sites.length, 'site') : 'loading'}</span>}

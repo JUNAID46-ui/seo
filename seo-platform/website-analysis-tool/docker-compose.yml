@@ -106,7 +106,7 @@ services:
   # RETENTION_DAYS is 0, so this service is harmless with the default config.
   wat-beat:
     build: .
-    command: celery -A worker.tasks beat -l info
+    command: celery -A worker.tasks beat -l info -s /tmp/celerybeat-schedule
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://wat:${POSTGRES_PASSWORD}@postgres:5432/wat

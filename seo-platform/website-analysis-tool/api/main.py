@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -98,6 +98,9 @@ from api.chat import router as chat_router
 from api.ai_review import router as ai_review_router
 from api.linking import router as linking_router
 from api.content_export import router as content_export_router
+from api.appsettings import router as settings_router, require_admin
+from api.users import router as users_router, UserAccessMiddleware, visible_site_ids
+from api.features import router as features_router
 
 app.add_middleware(GZipMiddleware, minimum_size=2000)
 app.include_router(spider_router, dependencies=[Depends(require_api_token)])
@@ -105,6 +108,12 @@ app.include_router(chat_router, dependencies=[Depends(require_api_token)])
 app.include_router(ai_review_router, dependencies=[Depends(require_api_token)])
 app.include_router(linking_router, dependencies=[Depends(require_api_token)])
 app.include_router(content_export_router, dependencies=[Depends(require_api_token)])
+app.include_router(settings_router, dependencies=[Depends(require_api_token), Depends(require_admin)])
+app.include_router(users_router, dependencies=[Depends(require_api_token)])
+app.include_router(features_router, dependencies=[Depends(require_api_token)])
+# Roles and per-client site access (api/users.py). A no-op until the first
+# user account exists, so single-user installs behave exactly as before.
+app.add_middleware(UserAccessMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.cors_origins.split(",")], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -768,9 +777,12 @@ def create_crawl(body: CrawlIn, s: Session = Depends(db)):
 
 
 @app.get("/api/sites", dependencies=[Depends(require_api_token)])
-def sites(s: Session = Depends(db)):
+def sites(request: Request, s: Session = Depends(db)):
     out = []
+    allowed = visible_site_ids(request)
     for site in s.scalars(select(Site).order_by(Site.created_at.desc())):
+        if allowed is not None and site.id not in allowed:
+            continue
         last = s.scalar(select(Crawl).where(Crawl.site_id == site.id).order_by(Crawl.id.desc()).limit(1))
         out.append({"id": site.id, "domain": site.domain, "cms": site.cms, "client_name": site.client_name,
                     "last_crawl": last and {"id": last.id, "status": last.status, "started_at": last.started_at, "health": (last.stats or {}).get("health"), "counts": (last.stats or {}).get("counts")}})
@@ -794,10 +806,13 @@ def site_crawls(site_id: int, limit: int = Query(100, ge=1, le=5000), offset: in
 
 
 @app.get("/api/crawls", dependencies=[Depends(require_api_token)])
-def crawls(site_id: int | None = None, s: Session = Depends(db)):
+def crawls(request: Request, site_id: int | None = None, s: Session = Depends(db)):
     q = select(Crawl, Site.domain).join(Site).order_by(Crawl.id.desc()).limit(100)
     if site_id:
         q = q.where(Crawl.site_id == site_id)
+    allowed = visible_site_ids(request)
+    if allowed is not None:
+        q = q.where(Crawl.site_id.in_(allowed or [-1]))
     return [{"id": c.id, "domain": d, "status": c.status, "started_at": c.started_at, "finished_at": c.finished_at,
              "health": (c.stats or {}).get("health"), "counts": (c.stats or {}).get("counts"), "fetched": (c.stats or {}).get("fetched")} for c, d in s.execute(q)]
 
@@ -1369,24 +1384,24 @@ def tasks(crawl_id: int, s: Session = Depends(db)):
 
 
 @app.get("/api/crawls/{crawl_id}/report.pdf", dependencies=[Depends(require_api_token)])
-def report_pdf(crawl_id: int, s: Session = Depends(db)):
-    from reports.pdf import render_html, render_pdf
+def report_pdf(crawl_id: int, s: Session = Depends(db), lang: str | None = Query(None, pattern="^(en|ur)$")):
+    from reports.pdf import branding, render_html, render_pdf
     c = _get(s, crawl_id)
     if c.status != "done":
         raise HTTPException(409, "The crawl has not finished yet")
     domain = s.get(Site, c.site_id).domain
-    pdf = render_pdf(render_html(s, crawl_id), domain)
+    pdf = render_pdf(render_html(s, crawl_id, lang), domain, branding(lang)["agency"])
     name = f"seo-audit-{domain}-{c.started_at:%Y-%m-%d}.pdf"
     return Response(pdf, media_type="application/pdf", headers={"content-disposition": f'inline; filename="{name}"'})
 
 
 @app.get("/api/crawls/{crawl_id}/report.html", response_class=HTMLResponse, dependencies=[Depends(require_api_token)])
-def report_html(crawl_id: int, s: Session = Depends(db)):
+def report_html(crawl_id: int, s: Session = Depends(db), lang: str | None = Query(None, pattern="^(en|ur)$")):
     from reports.pdf import render_html
     c = _get(s, crawl_id)
     if c.status != "done":
         raise HTTPException(409, "The crawl has not finished yet")
-    return render_html(s, crawl_id)
+    return render_html(s, crawl_id, lang)
 
 
 # ---------- PDF Studio (designed reports) ----------

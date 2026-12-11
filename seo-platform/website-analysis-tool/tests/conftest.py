@@ -12,6 +12,12 @@ import os
 os.environ.setdefault(
     "DATABASE_URL", "postgresql+psycopg://wat-test:wat-test@localhost:5432/wat-test"
 )
+# Dashboard settings and user accounts live in the database. The suite
+# never connects to one behind a test's back: settings come from .env /
+# monkeypatched config.settings, and multi-user mode is off unless a test
+# switches it on (tests/test_users_auth.py).
+os.environ["WAT_DB_SETTINGS"] = "off"
+os.environ["WAT_MULTI_USER"] = "off"
 
 
 # ---------------------------------------------------------------------------

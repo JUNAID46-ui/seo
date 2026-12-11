@@ -1,4 +1,5 @@
 """PDF audit report: an HTML template rendered with Jinja2 and printed by headless Chromium."""
+import re
 import asyncio
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +13,16 @@ from db.models import AiReview, Crawl, GscData, Issue, Page, PsiResult, RootCaus
 
 HERE = Path(__file__).resolve().parent
 env = Environment(loader=FileSystemLoader(HERE / "templates"), autoescape=select_autoescape(["html"]))
+
+
+def _t_filter(ctx, text):
+    fn = ctx.get("t")
+    return fn(text) if callable(fn) else text
+
+
+from jinja2 import pass_context  # noqa: E402
+
+env.filters["t"] = pass_context(_t_filter)
 CAT_ORDER = {"Critical": 0, "Quick win": 1, "Strategic": 2, "Nice to have": 3}
 IMPACT_WORD = {5: "Critical", 4: "High", 3: "Medium", 2: "Low", 1: "Low"}
 EFFORT_WORD = {1: "Under an hour", 2: "A few hours", 3: "One to two days", 4: "Several days", 5: "Project"}
@@ -109,8 +120,68 @@ def report_data(s, crawl_id: int) -> dict:
     }
 
 
-def render_html(s, crawl_id: int) -> str:
-    return env.get_template("report.html").render(**report_data(s, crawl_id))
+# Report language. Headings, labels and the fixed notes are translated;
+# problem titles, details and fixes come from the checks and stay English.
+REPORT_UR = {
+    "Technical SEO audit": "Technical SEO audit report",
+    "Crawled": "Crawl ki tareekh",
+    "Prepared for": "Kis ke liye",
+    "Prepared by": "Tayyar kiya",
+    "Report generated": "Report bani",
+    "Health score": "Health score",
+    "URLs crawled": "Check kiye gaye URLs",
+    "Problems found": "Masle mile",
+    "Root causes": "Asal wajah",
+    "HEALTH_NOTE": ("Health score 100 se shuru hota hai aur har masle par number kat'te hain, is hisaab se ke masla kitna "
+                    "sangeen hai aur site ke kitne hisse par asar karta hai. Ye audits ke darmiyan taraqqi dekhne ka tareeqa "
+                    "hai, Google ka koi metric nahi."),
+    "Summary": "Khulasa",
+    "Site at a glance": "Site ek nazar mein",
+    "Problems by priority": "Masle ahmiyat ke hisaab se",
+    "QUICK_NOTE": "Quick win ka asar zyada aur mehnat kam hoti hai. Strategic kaam mein developer ka zyada waqt lagta hai.",
+    "FIX_FIRST": "Pehle ye {n} cheezein theek karein",
+    "AI review": "AI review",
+    "Fix-first roadmap": "Kaam ki tarteeb",
+    "Action plan": "Kaam ka plan",
+    "ACTION_NOTE": ("Har masla, us tarteeb mein jis mein kaam karna hai. Priority = asar x mutasir pages x page ki "
+                    "ahmiyat, taqseem mehnat."),
+    "Score": "Score", "Task": "Kaam", "Impact": "Asar", "Effort": "Mehnat", "Pages": "Pages", "Where to fix": "Kahan theek karein",
+    "Page speed": "Page ki speed",
+    "Appendix: affected URLs": "Zameema: mutasir URLs",
+    "APPENDIX_NOTE": "Har masle ke 40 URLs tak. Poori list dashboard aur CSV export mein hai.",
+}
+REPORT_EN = {
+    "HEALTH_NOTE": ("The health score starts at 100 and loses points for every problem, weighted by how serious it is and "
+                    "how much of the site it affects. It is a way to track progress between audits, not a Google metric."),
+    "QUICK_NOTE": "Quick wins are high impact and low effort. Strategic items need more development time.",
+    "FIX_FIRST": "The {n} things to fix first",
+    "ACTION_NOTE": ("Every problem found, in the order to work on them. Priority = impact x pages affected x page "
+                    "importance, divided by effort."),
+    "APPENDIX_NOTE": "Up to 40 URLs per problem. The full lists are in the dashboard and the CSV export.",
+}
+
+
+def branding(lang: str | None = None) -> dict:
+    """White-label values from Settings (agency name, colour, logo) and the
+    report language: ?lang= wins, then the saved default."""
+    from api.appsettings import effective
+
+    lang = lang if lang in ("en", "ur") else (effective("report_language") or "en")
+    color = str(effective("brand_color") or "#1f4fd1")
+    if not re.match(r"^#[0-9a-fA-F]{6}$", color):
+        color = "#1f4fd1"
+    logo = str(effective("logo_data_url") or "")
+    if not re.match(r"^data:image/(png|jpeg|svg\+xml|webp);base64,", logo):
+        logo = ""
+    return {"agency": str(effective("agency_name") or "").strip(), "color": color, "logo": logo, "lang": lang}
+
+
+def render_html(s, crawl_id: int, lang: str | None = None) -> str:
+    brand = branding(lang)
+    table = REPORT_UR if brand["lang"] == "ur" else REPORT_EN
+    tmpl = env.get_template("report.html")
+    return tmpl.render(**report_data(s, crawl_id), brand=brand, lang=brand["lang"],
+                       t=lambda text: table.get(text, text))
 
 
 # Whole-render wall-clock budget for the PDF report (seconds). A large audit
@@ -126,10 +197,13 @@ PDF_RENDER_TIMEOUT_S = 120
 PDF_RENDER_TIMEOUT_MS = PDF_RENDER_TIMEOUT_S * 1000
 
 
-async def _render_pdf(html: str, domain: str) -> bytes:
+async def _render_pdf(html: str, domain: str, agency: str = "") -> bytes:
+    from html import escape
+
     from playwright.async_api import async_playwright
+    label = f"{escape(agency)} · " if agency else ""
     footer = (f'<div style="width:100%;font-size:8px;color:#6b7079;padding:0 16mm;display:flex;justify-content:space-between;'
-              f'font-family:Helvetica,Arial,sans-serif"><span>{domain} · Technical SEO audit</span>'
+              f'font-family:Helvetica,Arial,sans-serif"><span>{label}{escape(domain)} · Technical SEO audit</span>'
               f'<span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>')
     async with async_playwright() as p:
         browser = await p.chromium.launch(executable_path=settings.chrome_path or None, args=["--no-sandbox", "--disable-dev-shm-usage"],
@@ -151,7 +225,7 @@ async def _render_pdf(html: str, domain: str) -> bytes:
                 pass
 
 
-def render_pdf(html: str, domain: str) -> bytes:
+def render_pdf(html: str, domain: str, agency: str = "") -> bytes:
     """Render the report HTML to PDF bytes.
 
     The whole render (launch + content + print) is bounded by
@@ -160,6 +234,6 @@ def render_pdf(html: str, domain: str) -> bytes:
     closed by _render_pdf's finally before the error propagates."""
     from playwright.async_api import TimeoutError as PlaywrightTimeoutError
     try:
-        return asyncio.run(asyncio.wait_for(_render_pdf(html, domain), timeout=PDF_RENDER_TIMEOUT_S))
+        return asyncio.run(asyncio.wait_for(_render_pdf(html, domain, agency), timeout=PDF_RENDER_TIMEOUT_S))
     except (TimeoutError, PlaywrightTimeoutError) as e:
         raise TimeoutError(f"PDF report for {domain} timed out after {PDF_RENDER_TIMEOUT_S}s") from e

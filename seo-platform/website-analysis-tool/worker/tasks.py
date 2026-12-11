@@ -33,6 +33,12 @@ celery_app.conf.beat_schedule = {
         "task": "cleanup_old_crawls",
         "schedule": crontab(hour=3, minute=0),
     },
+    # Round 51: weekly (or daily / monthly) crawls set per site on the
+    # dashboard's Automation view. Cheap when nothing is due.
+    "run-due-schedules": {
+        "task": "run_due_schedules",
+        "schedule": crontab(minute="*/15"),
+    },
 }
 
 # P3-13: retry policy for crawl_site — one retry, 60s later, on transient
@@ -151,7 +157,9 @@ def _cleanup_partial_crawl(crawl_id: int) -> bool:
 def crawl_task(self, crawl_id: int):
     from pipeline import run_pipeline
     try:
-        return run_pipeline(crawl_id)
+        result = run_pipeline(crawl_id)
+        _send_alerts(crawl_id)
+        return result
     except TRANSIENT_ERRORS as exc:
         # run_pipeline() already marked the crawl "failed" before raising.
         # When Page rows are already saved the retry would restart onto
@@ -165,6 +173,28 @@ def crawl_task(self, crawl_id: int):
         if _pages_saved(crawl_id) and not _cleanup_partial_crawl(crawl_id):
             raise
         raise self.retry(exc=exc, countdown=RETRY_COUNTDOWN_S, max_retries=MAX_RETRIES)
+
+
+def _send_alerts(crawl_id: int) -> None:
+    """Email / WhatsApp alert after a finished crawl (api/alerts.py).
+    Never raises: an alert problem must not fail or retry the crawl."""
+    try:
+        from api.alerts import after_crawl
+        from db.session import SessionLocal
+
+        with SessionLocal() as s:
+            after_crawl(s, crawl_id)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+@celery_app.task(name="run_due_schedules")
+def run_due_schedules():
+    from api.automation import run_due
+    from db.session import SessionLocal
+
+    with SessionLocal() as s:
+        return {"queued": run_due(s)}
 
 
 @celery_app.task(name="cleanup_old_crawls")

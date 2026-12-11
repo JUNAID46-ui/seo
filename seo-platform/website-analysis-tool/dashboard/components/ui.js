@@ -1,6 +1,9 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { api, STUDIO } from '../lib/api';
+import { LangToggle, useLang } from '../lib/i18n';
+import { canEdit, isAdmin, useSession } from '../lib/session';
 
 export const EFFORT_WORD = { 1: '< 1 h', 2: 'Few hours', 3: '1 to 2 days', 4: 'Several days', 5: 'Project' };
 export const IMPACT_WORD = { 5: 'Critical', 4: 'High', 3: 'Medium', 2: 'Low', 1: 'Low' };
@@ -144,11 +147,52 @@ export function Grid({ cols, rows, cursor, onCursor, onOpen, active = true, rowK
   );
 }
 
-// Frame used by the simple pages (sites list, new audit).
-export function Frame({ rail, crumb, actions, status, children, onPalette }) {
+// One menu for the whole app: every page gets the same links, the
+// logged-in user, the language switch and Log out. On a phone the rail
+// becomes a drawer opened from the Menu button.
+export function MainNav({ active }) {
+  const session = useSession();
+  const [, t] = useLang();
+  const admin = isAdmin(session);
+  const edit = canEdit(session);
+  const item = (key, href, label) => (
+    <Link key={key} href={href} className={active === key ? 'on' : ''} aria-current={active === key ? 'page' : undefined}><span>{t(label)}</span></Link>);
   return (
-    <div className="frame">
+    <div className="rail-group main-nav">
+      {item('sites', '/', 'All sites')}
+      {edit && item('new', '/new', 'New audit')}
+      {item('compare', '/compare', 'Compare')}
+      {edit && item('spider', '/spider', 'SEO Spider')}
+      {admin && item('settings', '/settings', 'Settings')}
+      {STUDIO && edit && <a href={STUDIO} target="_blank" rel="noopener noreferrer"><span>{t('PDF Studio')}</span></a>}
+    </div>
+  );
+}
+
+function UserBox() {
+  const session = useSession();
+  const [, t] = useLang();
+  if (!session?.multi_user || !session.user) return null;
+  const logout = async () => {
+    await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    window.location.href = '/login';
+  };
+  return (
+    <span className="userbox" title={`${session.user.email} (${session.user.role})`}>
+      <span className="who">{session.user.name || session.user.email}<small>{session.user.role}</small></span>
+      <button className="btn" onClick={logout}>{t('Log out')}</button>
+    </span>
+  );
+}
+
+// Frame used by every page.
+export function Frame({ rail, crumb, actions, status, children, onPalette, nav }) {
+  const [menu, setMenu] = useState(false);
+  const [, t] = useLang();
+  return (
+    <div className={`frame${menu ? ' menu-open' : ''}`}>
       <header className="appbar">
+        <button className="btn menu-btn" onClick={() => setMenu(!menu)} aria-expanded={menu} aria-label="Open menu">{t('Menu')}</button>
         <Link href="/" className="brand">Crawl workbench</Link>
         <div className="crumb">{crumb}</div>
         {onPalette ? (
@@ -156,9 +200,16 @@ export function Frame({ rail, crumb, actions, status, children, onPalette }) {
             <span className="ph">Jump to a view, cause, problem or URL</span><kbd>Ctrl K</kbd>
           </button>
         ) : <span className="appbar-spacer" />}
-        {actions}
+        <span className="appbar-actions">{actions}</span>
+        <LangToggle />
+        <UserBox />
       </header>
-      <nav className="rail">{rail}</nav>
+      <nav className="rail" onClick={(e) => { if (e.target.closest('a')) setMenu(false); }}>
+        <MainNav active={nav} />
+        {actions && <div className="rail-group drawer-actions">{actions}</div>}
+        {rail}
+      </nav>
+      {menu && <div className="menu-scrim" onClick={() => setMenu(false)} />}
       <main className="work">{children}</main>
       <footer className="statusbar">{status}{onPalette && <span className="right"><kbd>Ctrl K</kbd> commands <kbd>?</kbd> shortcuts</span>}</footer>
     </div>

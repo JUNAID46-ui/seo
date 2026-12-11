@@ -144,6 +144,27 @@ services:
       wat-postgres: { condition: service_healthy }
       wat-redis: { condition: service_started }
 
+  # Scheduler: queues the scheduled crawls set on each site's Automation
+  # view (every 15 minutes it checks which sites are due) and the nightly
+  # clean-up. One instance only: two beats would queue every job twice.
+  wat-beat:
+    build: ./website-analysis-tool
+    command: celery -A worker.tasks beat -l info -s /tmp/celerybeat-schedule
+    env_file: website-analysis-tool/.env
+    environment:
+      DATABASE_URL: postgresql+psycopg://wat:${WAT_POSTGRES_PASSWORD:?Set WAT_POSTGRES_PASSWORD in .env}@wat-postgres:5432/wat
+      REDIS_URL: redis://wat-redis:6379/0
+      PYTHONDONTWRITEBYTECODE: "1"
+      HOME: /tmp
+    # Same hardening as wat-worker; the schedule state file lives in /tmp.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:size=64m,noexec,nosuid,nodev"]
+    depends_on:
+      wat-postgres: { condition: service_healthy }
+      wat-redis: { condition: service_started }
+
   wat-dashboard:
     build:
       context: ./website-analysis-tool/dashboard

@@ -9,12 +9,18 @@ import AskChat from './AskChat';
 import LinkingView from './LinkingView';
 import ContentView from './ContentView';
 import AiReview from './AiReview';
+import { AutomationView, FixesView, ProgressView, VisibilityView, WeekView } from './FeatureViews';
+import { useLang } from '../lib/i18n';
+import { canEdit, useSession } from '../lib/session';
 import { CATS, Conf, EFFORT_WORD, Frame, Grid, IMPACT_WORD, Pips, Status, ThemeToggle, date, downloadCsv, healthTone, plural, shortUrl, typing } from './ui';
 
 const VIEWS = [
-  ['overview', 'Overview', 'o'], ['ask', 'Ask AI', 'a'], ['review', 'AI review', 'r'], ['linking', 'Internal links', 'k'], ['content', 'Content export', 'e'], ['causes', 'Root causes', 'c'], ['issues', 'Problems', 'i'], ['urls', 'URLs', 'u'],
-  ['templates', 'Templates', 't'], ['performance', 'Performance', 'p'], ['gsc', 'Search Console', 's'], ['log', 'Crawl log', 'l'],
+  ['overview', 'Overview', 'o'], ['week', 'This week', 'w'], ['progress', 'Progress', 'h'], ['ask', 'Ask AI', 'a'], ['review', 'AI review', 'r'], ['linking', 'Internal links', 'k'], ['content', 'Content export', 'e'], ['causes', 'Root causes', 'c'], ['issues', 'Problems', 'i'], ['urls', 'URLs', 'u'],
+  ['templates', 'Templates', 't'], ['performance', 'Performance', 'p'], ['gsc', 'Search Console', 's'],
+  ['fixes', 'AI fixes', 'f'], ['visibility', 'AI visibility', 'v'], ['automation', 'Automation', 'm'], ['log', 'Crawl log', 'l'],
 ];
+// Views a client login does not get: they change the site or its settings.
+const EDIT_VIEWS = new Set(['fixes', 'automation', 'content']);
 const STEPS = [
   ['Robots.txt and sitemaps', /Reading sitemaps|Sitemap:/], ['Homepage check (protection, JavaScript)', /^Checking http|Homepage HTML|Content is built|Blocked by/], ['Crawl', /Crawled \d+|Crawl finished/],
   ['Sitemap-only and external URLs', /Checking \d+ (sitemap|external)/], ['JavaScript rendering sample', /Rendered http|Rendering with JavaScript/],
@@ -74,6 +80,10 @@ export default function CrawlView({ id }) {
   const [help, setHelp] = useState(false);
   const [designed, setDesigned] = useState(false);
   const next = useRef(0);
+  const session = useSession();
+  const [lang, t] = useLang();
+  const edit = canEdit(session);
+  const views = VIEWS.filter(([k]) => edit || !EDIT_VIEWS.has(k));
 
   useEffect(() => {
     // Every result is checked against `stop` before it touches state: an
@@ -167,12 +177,12 @@ export default function CrawlView({ id }) {
   const counts = { causes: data?.causes.length, issues: data?.issues.length, urls: s?.totals.pages || null, templates: s?.totals.templates };
   const rail = (
     <>
-      <div className="rail-group"><Link href="/">All sites</Link><Link href="/new">New audit</Link><Link href={`/spider/${id}`}>SEO Spider view</Link>{STUDIO && <a href={STUDIO} target="_blank" rel="noopener noreferrer">PDF Studio</a>}</div>
+      <div className="rail-group"><Link href={`/spider/${id}`}>SEO Spider view</Link></div>
       {s && <div className="rail-group">
         <div className="rail-head">Crawl #{id}</div>
-        {VIEWS.map(([k, label, key]) => (
+        {views.map(([k, label, key]) => (
           <a key={k} href={`?view=${k}`} className={view === k ? 'on' : ''} aria-current={view === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go({ view: k, sel: null, insp: null, cat: null }); }} title={`g then ${key}`}>
-            <span>{label}</span>{counts[k] != null ? <span className="c">{counts[k]}</span> : <span className="k">g{key}</span>}
+            <span>{t(label)}</span>{counts[k] != null ? <span className="c">{counts[k]}</span> : <span className="k">g{key}</span>}
           </a>))}
       </div>}
     </>
@@ -183,10 +193,10 @@ export default function CrawlView({ id }) {
     {s.status === 'done' && <>
       <ThemeToggle />
       <a className="btn" href={`${API}/api/crawls/${id}/tasks.csv`}>Task list CSV</a>
-      <a className="btn" href={`${API}/api/crawls/${id}/report.pdf`} target="_blank" rel="noopener noreferrer">PDF</a>
-      <button className="btn solid" onClick={() => setDesigned(true)}>Designed PDF</button>
+      <a className="btn" href={`${API}/api/crawls/${id}/report.pdf${lang === 'ur' ? '?lang=ur' : ''}`} target="_blank" rel="noopener noreferrer" title={lang === 'ur' ? 'PDF in Roman Urdu' : 'PDF report'}>PDF</a>
+      {edit && <button className="btn solid" onClick={() => setDesigned(true)}>Designed PDF</button>}
     </>}
-    <button className="btn" disabled={deleting} onClick={delCrawl}>{deleting ? 'Deleting…' : 'Delete'}</button>
+    {edit && <button className="btn" disabled={deleting} onClick={delCrawl}>{deleting ? 'Deleting…' : 'Delete'}</button>}
   </>;
   const st = s?.stats || {};
   const statusbar = <>
@@ -211,6 +221,11 @@ export default function CrawlView({ id }) {
       {view === 'templates' && <Templates data={data} go={go} />}
       {view === 'performance' && <Performance psi={s.psi} />}
       {view === 'gsc' && <Gsc gsc={s.gsc} issues={data.issues} />}
+      {view === 'week' && <WeekView siteId={s.site.id} crawlId={id} edit={edit} openIssue={(iid) => go({ view: 'issues', sel: iid })} />}
+      {view === 'progress' && <ProgressView siteId={s.site.id} />}
+      {view === 'fixes' && edit && <FixesView crawlId={id} done={s.status === 'done'} />}
+      {view === 'visibility' && <VisibilityView siteId={s.site.id} edit={edit} />}
+      {view === 'automation' && edit && <AutomationView siteId={s.site.id} crawlId={id} edit={edit} />}
       {view === 'log' && <div className="scroll"><div className="logbox">{lines.map((l) => `${new Date(l.t).toLocaleTimeString()}  ${l.msg}`).join('\n')}</div></div>}
     </>
   );
