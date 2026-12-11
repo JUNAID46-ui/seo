@@ -44,7 +44,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from db.models import Crawl, Page, Site  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-HEAD = "b7c4e2a91f05"  # head moved by the linking migration (rounds tree)
+HEAD = "a1f0c9d2e7b4"  # head moved by the settings/users migration
 
 EXPECTED_TABLES = {
     "sites", "crawls", "gsc_data", "issues", "links", "psi_results",

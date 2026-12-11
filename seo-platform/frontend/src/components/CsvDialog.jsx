@@ -14,6 +14,11 @@ import {
   parseJsonData, parseTextImport, fetchSheetsCsv, isSheetsUrl,
   rowsToInvoicePatch, describeRows,
 } from '../lib/importData.js';
+import { fetchAiChat } from '../lib/api.js';
+
+// Plain sentences go to the server chat parser (POST /api/ai-chat).
+const serverParse = ({ message, doc }) => fetchAiChat(message, doc);
+const parseText = (content) => parseTextImport(content, {}, { parse: serverParse });
 
 const SERIES_HINT = 'Column 1 = label. Every other column becomes a series, named by the header row.';
 const KINDS = [
@@ -83,7 +88,7 @@ export default function CsvDialog({ onInsert, onApply, onClose }) {
     setTarget('section');
   }
 
-  function parsePasted() {
+  async function parsePasted() {
     setError('');
     setParsed(null);
     const trimmed = text.trim();
@@ -92,7 +97,7 @@ export default function CsvDialog({ onInsert, onApply, onClose }) {
       if (source === 'sheets' || isSheetsUrl(trimmed)) { void fetchSheets(); return; }
       const kindId = source === 'csv' || source === 'tsv' ? 'csv' : detectImportKind({ filename: fileName, text: trimmed });
       if (kindId === 'json') setParsed(parseJsonData(trimmed));
-      else if (kindId === 'text') setParsed(parseTextImport(trimmed));
+      else if (kindId === 'text') { setBusy(true); try { setParsed(await parseText(trimmed)); } finally { setBusy(false); } }
       else {
         const rows = parseRowsText(trimmed);
         if (!rows.length) throw new Error('No rows found. — Koi row nahi mili.');
@@ -140,7 +145,7 @@ export default function CsvDialog({ onInsert, onApply, onClose }) {
       const content = await file.text();
       setText(content);
       if (kindId === 'json') setParsed(parseJsonData(content));
-      else if (kindId === 'text' && !looksLikeRows(content)) setParsed(parseTextImport(content));
+      else if (kindId === 'text' && !looksLikeRows(content)) setParsed(await parseText(content));
       else {
         const rows = parseRowsText(content);
         if (rows.length >= 2) {
@@ -148,7 +153,7 @@ export default function CsvDialog({ onInsert, onApply, onClose }) {
         } else {
           // A .txt file of sentences, not a table — run it through the
           // AI chat parser instead of showing a one-row "table".
-          setParsed(parseTextImport(content));
+          setParsed(await parseText(content));
         }
       }
     } catch (err) {

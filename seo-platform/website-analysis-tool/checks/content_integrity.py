@@ -1264,7 +1264,7 @@ def run(c: Ctx):
     flagged = [(p, f) for p, f in flagged if f]
     if flagged:
         c.add(key="legal-placeholder", module="Content",
-              title=f"{len(flagged)} legal page{'s' if len(flagged) != 1 else ''} still show template placeholders",
+              title=f"{len(flagged)} legal page{'s' if len(flagged) != 1 else ''} still show{'s' if len(flagged) == 1 else ''} template placeholders",
               detail="Privacy, terms and cookie pages still carry the template they were copied from — [Your Company Address], [Company Name] and similar brackets, or leftover lorem ipsum. A visitor cannot tell who holds their data, and search engines read unfinished pages as low quality.",
               fix="Open each page below and replace every bracketed placeholder with the business's real name, address and contact details. Then re-crawl to confirm none remain.",
               impact=3, effort=1,

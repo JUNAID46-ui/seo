@@ -247,3 +247,29 @@ def test_multiple_sets_reported_together():
     assert issue is not None
     assert issue["title"] == "5 pages in 2 duplicate slug sets (-2/-3 copies)"
     assert [s["base"] for s in issue["evidence"]["sets"]] == ["/plumbers-charge-install/", "/rebates/"]
+
+
+def test_numbered_series_with_part_one_is_not_a_copy_set():
+    # /post-1/ ... /post-5/ with no plain /post/ page is a series, not copies.
+    pages = [_page(f"https://e.com/blog/post-{i}/", BASE_SENTENCE, marker=f"p{i}") for i in range(1, 6)]
+    _, issue = _issue(pages)
+    assert issue is None
+
+
+def test_copy_set_still_flagged_when_base_exists_next_to_part_one():
+    pages = [
+        _page("https://e.com/slug/", BASE_SENTENCE, marker="original"),
+        _page("https://e.com/slug-1/", BASE_SENTENCE, marker="one"),
+        _page("https://e.com/slug-2/", BASE_SENTENCE, marker="two"),
+    ]
+    _, issue = _issue(pages)
+    assert issue is not None
+
+
+def test_numbered_series_is_not_a_same_topic_cluster():
+    pages = [_page(f"https://e.com/blog/post-{i}/", BASE_SENTENCE, marker=f"Plumbing tips part {i}") for i in range(1, 6)]
+    c = _ctx(pages)
+    cannibalisation_run(c)
+    keys = {i["key"] for i in c.issues}
+    assert "duplicate-slug-set" not in keys
+    assert not any("cluster" in k for k in keys), keys

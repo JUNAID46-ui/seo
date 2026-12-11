@@ -11,6 +11,7 @@ is a real number, so it is never flagged on a non-UK site; a UK site
 keeps exactly the validation it had before. Each check is independent:
 one failing never stops the others.
 """
+import ipaddress
 import re
 from collections import Counter
 from urllib.parse import urlsplit
@@ -94,9 +95,17 @@ def _site_domain(c: Ctx) -> str:
     return bare_host(host)
 
 
+def _no_port(host: str) -> str:
+    if host.startswith("["):  # IPv6 literal "[::1]:8080"
+        return host[1:].split("]")[0]
+    h, sep, port = host.rpartition(":")
+    return h if sep and port.isdigit() and ":" not in h else host
+
+
 def _is_own(domain: str, site: str) -> bool:
-    domain = bare_host(domain)
-    return bool(domain) and (domain == site or (site and domain.endswith("." + site)))
+    # The site is stored as its netloc; an email domain never has a port.
+    domain, site = _no_port(bare_host(domain)), _no_port(site or "")
+    return bool(domain) and (domain == site or (bool(site) and domain.endswith("." + site)))
 
 
 def _nap_phones(c: Ctx):
@@ -175,8 +184,44 @@ def _main_phone(c: Ctx) -> str | None:
     return key[1] if key else None
 
 
+def _main_phone_display(c: Ctx) -> str | None:
+    """The site's main number written the way the site writes it.
+
+    _main_phone returns the comparison key (a 10 digit NSN, so a UK
+    "0113 496 0000" comes back as "1134960000"), which is right for
+    matching but wrong to show a person. This picks the most common
+    visible spelling of that same number; tel: links only count when the
+    number never appears as visible text."""
+    key = _main_phone_key(c)
+    if not key:
+        return None
+    shown: Counter = Counter()
+    linked: Counter = Counter()
+    for digits, raw, _, is_tel in _nap_phones(c):
+        if _phone_key(digits) == key:
+            (linked if is_tel else shown)[raw.removeprefix("tel:").strip()] += 1
+    pool = shown or linked
+    return pool.most_common(1)[0][0] if pool else key[1]
+
+
+def _has_real_domain(site: str) -> bool:
+    """False for a site on a bare IP or localhost: there is no domain an
+    email address could belong to, so "belongs to another domain" would
+    flag every address."""
+    host = _no_port(site)
+    if host == "localhost" or host.endswith(".localhost"):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        return bool(host)
+
+
 def _foreign_emails(c: Ctx):
     site = _site_domain(c)
+    if not _has_real_domain(site):
+        return
     found = {}
     for p in c.html:
         nap = p.get("nap") or {}

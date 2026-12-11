@@ -32,7 +32,8 @@ export default function SpiderStart() {
 
   return (
     <Frame
-      rail={<div className="rail-group"><Link href="/"><span>All sites</span></Link><Link href="/new"><span>New audit</span></Link><Link href="/spider" className="on"><span>SEO Spider</span></Link></div>}
+      nav="spider"
+      rail={null}
       crumb={<><Link href="/">Sites</Link><span>/</span><b>SEO Spider</b></>}
       actions={<ThemeToggle />}
       status={<span>{mode === 'list' ? `List mode: ${listUrls.length} URLs` : 'Spider mode'}</span>}

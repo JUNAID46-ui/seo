@@ -107,7 +107,8 @@ def run_pipeline(crawl_id: int) -> dict:
         # Google Search Console
         gsc = None
         try:
-            sa = gsc_api.load_service_account(settings.gsc_service_account)
+            from api.appsettings import effective  # the Settings page value, else GSC_SERVICE_ACCOUNT
+            sa = gsc_api.load_service_account(effective("google_service_account"))
         except Exception as e:  # noqa: BLE001
             sa = None
             log(f"GSC key could not be read: {e}")

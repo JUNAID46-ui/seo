@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="{{ lang }}">
 <head>
 <meta charset="utf-8">
 <title>Technical SEO audit: {{ site.domain }}</title>
@@ -8,7 +8,7 @@
 @font-face { font-family: "Plex"; font-weight: 500; src: url("{{ fonts }}/ibm-plex-sans-latin-500-normal.woff2") format("woff2"); }
 @font-face { font-family: "Plex"; font-weight: 600; src: url("{{ fonts }}/ibm-plex-sans-latin-600-normal.woff2") format("woff2"); }
 @font-face { font-family: "PlexMono"; font-weight: 400; src: url("{{ fonts }}/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); }
-:root { --ink:#16181c; --body:#2c3038; --muted:#6b7079; --rule:#d8dbe0; --soft:#f3f4f6; --accent:#1f4bd8; --crit:#b42318; --high:#c4511a; --med:#a16207; --low:#475467; }
+:root { --ink:#16181c; --body:#2c3038; --muted:#6b7079; --rule:#d8dbe0; --soft:#f3f4f6; --accent:{{ brand.color }}; --crit:#b42318; --high:#c4511a; --med:#a16207; --low:#475467; }
 * { box-sizing: border-box; }
 html { font-family: "Plex", "Helvetica Neue", Arial, sans-serif; font-size: 9.6pt; line-height: 1.5; color: var(--body); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 body { margin: 0; }
@@ -28,7 +28,10 @@ p { margin: 0 0 2.5mm; }
 .cover { height: 255mm; display: flex; flex-direction: column; justify-content: space-between; }
 .cover .domain { font-size: 30pt; font-weight: 600; color: var(--ink); letter-spacing: -0.02em; margin-top: 3mm; word-break: break-all; }
 .cover .meta { margin-top: 4mm; color: var(--muted); }
-.figures { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1.5px solid var(--ink); }
+.figures { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 2.5px solid var(--accent); }
+.cover .logo { max-height: 18mm; max-width: 70mm; margin-bottom: 8mm; display: block; }
+.cover .label { color: var(--accent); }
+h2 { border-left: 1.2mm solid var(--accent); padding-left: 3mm; }
 .figures div { padding: 4mm 4mm 0 0; }
 .figures b { display: block; font-size: 22pt; font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
 .figures .of { font-size: 10pt; color: var(--muted); font-weight: 400; }
@@ -75,26 +78,27 @@ ol.steps { margin: 0; padding-left: 5mm; } ol.steps li { margin-bottom: 1mm; }
 <!-- ================= Cover ================= -->
 <section class="cover">
   <div>
-    <div class="label">Technical SEO audit</div>
+    {% if brand.logo %}<img class="logo" src="{{ brand.logo }}" alt="">{% endif %}
+    <div class="label">{{ "Technical SEO audit"|t }}</div>
     <div class="domain">{{ site.domain }}</div>
-    <div class="meta">Crawled {{ crawl_date }}{% if site.client_name %} · Prepared for {{ site.client_name }}{% endif %} · Report generated {{ generated }}</div>
+    <div class="meta">{{ "Crawled"|t }} {{ crawl_date }}{% if site.client_name %} · {{ "Prepared for"|t }} {{ site.client_name }}{% endif %}{% if brand.agency %} · {{ "Prepared by"|t }} {{ brand.agency }}{% endif %} · {{ "Report generated"|t }} {{ generated }}</div>
   </div>
   <div>
     <div class="figures">
-      <div><span class="label">Health score</span><b>{{ health if health is not none else "n/a" }}<span class="of"> / 100</span></b></div>
-      <div><span class="label">URLs crawled</span><b>{{ totals.crawled }}</b></div>
-      <div><span class="label">Problems found</span><b>{{ issues|length }}</b></div>
-      <div><span class="label">Root causes</span><b>{{ causes|length }}</b></div>
+      <div><span class="label">{{ "Health score"|t }}</span><b>{{ health if health is not none else "n/a" }}<span class="of"> / 100</span></b></div>
+      <div><span class="label">{{ "URLs crawled"|t }}</span><b>{{ totals.pages }}</b></div>
+      <div><span class="label">{{ "Problems found"|t }}</span><b>{{ issues|length }}</b></div>
+      <div><span class="label">{{ "Root causes"|t }}</span><b>{{ causes|length }}</b></div>
     </div>
-    <p class="muted" style="margin-top:6mm;max-width:150mm">The health score starts at 100 and loses points for every problem, weighted by how serious it is and how much of the site it affects. It is a way to track progress between audits, not a Google metric.</p>
+    <p class="muted" style="margin-top:6mm;max-width:150mm">{{ "HEALTH_NOTE"|t }}</p>
   </div>
 </section>
 
 <!-- ================= Summary ================= -->
 <section class="section">
-  <h2>Summary</h2>
+  <h2>{{ "Summary"|t }}</h2>
   <p style="font-size:10.5pt;color:var(--ink);max-width:165mm">
-    We crawled {{ totals.crawled }} URLs on {{ site.domain }}. {{ totals.indexable }} of them can appear in Google.
+    We crawled {{ totals.pages }} URLs on {{ site.domain }}. {{ totals.indexable }} of them can appear in Google.
     We found {{ issues|length }} problems, and they trace back to {{ causes|length }} underlying causes.
     {% if top %}The {{ top|length }} causes below account for {{ top_solves }} of the {{ issues|length }} problems, and most of them are fixed in one place.{% endif %}
     {% if counts.get("Critical") %}{{ counts["Critical"] }} problem{{ "s" if counts["Critical"] != 1 }} need{{ "s" if counts["Critical"] == 1 }} attention this week.{% endif %}
@@ -112,9 +116,9 @@ ol.steps { margin: 0; padding-left: 5mm; } ol.steps li { margin-bottom: 1mm; }
 
   <div class="two" style="margin-top:2mm;page-break-inside:avoid">
     <div>
-      <h3>Site at a glance</h3>
+      <h3>{{ "Site at a glance"|t }}</h3>
       <table>
-        <tr><td>URLs crawled</td><td class="n">{{ totals.crawled }}</td></tr>
+        <tr><td>URLs crawled</td><td class="n">{{ totals.pages }}</td></tr>
         <tr><td>Indexable pages</td><td class="n">{{ totals.indexable }}</td></tr>
         <tr><td>Errors (4xx, 5xx, timeouts)</td><td class="n">{{ totals.errors }}</td></tr>
         <tr><td>Redirecting URLs</td><td class="n">{{ totals.redirects }}</td></tr>
@@ -123,15 +127,15 @@ ol.steps { margin: 0; padding-left: 5mm; } ol.steps li { margin-bottom: 1mm; }
       </table>
     </div>
     <div>
-      <h3>Problems by priority</h3>
+      <h3>{{ "Problems by priority"|t }}</h3>
       <table>
         {% for k in ["Critical", "Quick win", "Strategic", "Nice to have"] %}<tr><td>{{ k }}</td><td class="n">{{ counts.get(k, 0) }}</td></tr>{% endfor %}
       </table>
-      <p class="muted" style="font-size:8pt">Quick wins are high impact and low effort. Strategic items need more development time.</p>
+      <p class="muted" style="font-size:8pt">{{ "QUICK_NOTE"|t }}</p>
     </div>
   </div>
 
-  <h3>The {{ top|length }} things to fix first</h3>
+  <h3>{{ "FIX_FIRST"|t|replace("{n}", top|length|string) }}</h3>
   <ol class="top" style="padding:0;margin:3mm 0 0">
   {% for rc in top %}
     <li>
@@ -148,7 +152,7 @@ ol.steps { margin: 0; padding-left: 5mm; } ol.steps li { margin-bottom: 1mm; }
 {% if ai_review %}
 <!-- ================= AI review ================= -->
 <section class="section">
-  <h2>AI review</h2>
+  <h2>{{ "AI review"|t }}</h2>
   {% if ai_review.model %}<p class="muted" style="font-size:8pt">An expert AI pass over this audit{% if ai_review.created_at %} · {{ ai_review.created_at[:10] }}{% endif %}. Every finding below cites evidence from this crawl.</p>{% endif %}
   {% if ai_review.summary %}<p style="font-size:10.5pt;color:var(--ink);max-width:165mm">{{ ai_review.summary }}</p>{% endif %}
   {% for f in ai_review.findings %}
@@ -164,7 +168,7 @@ ol.steps { margin: 0; padding-left: 5mm; } ol.steps li { margin-bottom: 1mm; }
   </div>
   {% endfor %}
   {% if ai_review.roadmap %}
-  <h3>Fix-first roadmap</h3>
+  <h3>{{ "Fix-first roadmap"|t }}</h3>
   <ol class="steps">{% for step in ai_review.roadmap %}<li><b style="color:var(--ink)">{{ step.action }}</b>{% if step.why_first %} <span class="muted">{{ step.why_first }}</span>{% endif %}</li>{% endfor %}</ol>
   {% endif %}
 </section>
@@ -172,7 +176,7 @@ ol.steps { margin: 0; padding-left: 5mm; } ol.steps li { margin-bottom: 1mm; }
 
 <!-- ================= Root causes ================= -->
 <section class="section">
-  <h2>Root causes</h2>
+  <h2>{{ "Root causes"|t }}</h2>
   <p class="muted" style="max-width:160mm">Each cause below explains one or more of the problems found. Fixing the cause fixes all of its symptoms, usually in one place: a menu, a template or a server setting.</p>
   {% for rc in causes %}
   <div class="cause">
@@ -200,14 +204,14 @@ ol.steps { margin: 0; padding-left: 5mm; } ol.steps li { margin-bottom: 1mm; }
 
 <!-- ================= Action plan ================= -->
 <section class="section">
-  <h2>Action plan</h2>
-  <p class="muted">Every problem found, in the order to work on them. Priority = impact x pages affected x page importance, divided by effort.</p>
+  <h2>{{ "Action plan"|t }}</h2>
+  <p class="muted">{{ "ACTION_NOTE"|t }}</p>
   {% for cat in ["Critical", "Quick win", "Strategic", "Nice to have"] %}
     {% set rows = issues|selectattr("category", "equalto", cat)|list %}
     {% if rows %}
     <h3 class="cat-head">{{ cat }} <span class="muted" style="font-weight:400">({{ rows|length }})</span></h3>
     <table>
-      <tr><th style="width:6%">Score</th><th style="width:38%">Task</th><th style="width:12%">Impact</th><th style="width:14%">Effort</th><th style="width:7%">Pages</th><th>Where to fix</th></tr>
+      <tr><th style="width:6%">{{ "Score"|t }}</th><th style="width:38%">{{ "Task"|t }}</th><th style="width:12%">{{ "Impact"|t }}</th><th style="width:14%">{{ "Effort"|t }}</th><th style="width:7%">{{ "Pages"|t }}</th><th>{{ "Where to fix"|t }}</th></tr>
       {% for i in rows %}
       <tr>
         <td class="n">{{ i.priority }}</td>
@@ -226,7 +230,7 @@ ol.steps { margin: 0; padding-left: 5mm; } ol.steps li { margin-bottom: 1mm; }
 {% if psi or gsc %}
 <section class="section">
   {% if psi %}
-  <h2>Page speed</h2>
+  <h2>{{ "Page speed"|t }}</h2>
   <p class="muted">Field data is collected from real Chrome users over 28 days and is what Google uses for ranking. Lab data is a single test that explains why.</p>
   {% for r in psi if not r.get("error") %}
     {% set f = r.field or r.origin_field %}
@@ -256,8 +260,8 @@ ol.steps { margin: 0; padding-left: 5mm; } ol.steps li { margin-bottom: 1mm; }
 
 <!-- ================= Affected URLs ================= -->
 <section class="section">
-  <h2>Appendix: affected URLs</h2>
-  <p class="muted">Up to 40 URLs per problem. The full lists are in the dashboard and the CSV export.</p>
+  <h2>{{ "Appendix: affected URLs"|t }}</h2>
+  <p class="muted">{{ "APPENDIX_NOTE"|t }}</p>
   {% for i in issues if i.pages %}
     <h4>{{ i.title }} <span class="muted" style="font-weight:400">({{ i.pages|length }})</span></h4>
     <ol class="urls mono">{% for u in i.pages[:40] %}<li>{{ u }}</li>{% endfor %}</ol>

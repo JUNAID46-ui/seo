@@ -475,10 +475,17 @@ def write_content_export(session, crawl_id, outdir):
     used, rows, files = set(), [], {}
     exported = skipped = 0
     for page in pages:
-        url = page.final_url or page.url
+        status = page.status or 0
+        # A skipped page is listed under the URL that was crawled. Using
+        # final_url here listed a 301 (/old-offers/ -> /services/) under
+        # its destination, so the index showed /services/ twice: once
+        # "skipped" with no title and once exported.
+        url = (page.final_url or page.url) if status == 200 else page.url
         row = {"url": url, "file": "", "title": page.title or "",
                "word_count": 0, "status": "skipped", "reason": ""}
-        if (page.status or 0) != 200:
+        if 300 <= status < 400:
+            row["reason"] = "redirect"
+        elif status != 200:
             row["reason"] = "non_200"
         elif page.content_type and "html" not in page.content_type.lower():
             row["reason"] = "non_html"

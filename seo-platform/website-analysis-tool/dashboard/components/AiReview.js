@@ -82,13 +82,14 @@ export default function AiReview({ id, origin, openUrl }) {
         {review?.status === 'ready' && (
           <>
             {review.summary && <div className="chat-msg assistant"><div className="chat-who">Summary</div><div className="chat-body"><Markdown text={review.summary} onPath={(p) => openUrl(origin + p)} /></div></div>}
+            {!(review.findings || []).length && !review.summary && <div className="chat-msg assistant"><div className="chat-body muted">The review finished but returned no findings for this crawl.</div></div>}
             {review.roadmap?.length > 0 && (
               <div className="chat-msg assistant">
                 <div className="chat-who">Fix first — top {review.roadmap.length}</div>
                 <div className="chat-body"><ol>{review.roadmap.map((s, i) => <li key={i}><b>{s.action}</b>{s.why_first ? ` — ${s.why_first}` : ''}</li>)}</ol></div>
               </div>
             )}
-            {review.findings.map((f, i) => (
+            {(review.findings || []).map((f, i) => (
               <div key={i} className="chat-msg assistant">
                 <div className="chat-who">{f.priority === 'critical' ? 'Critical' : f.priority === 'high' ? 'High' : f.priority === 'low' ? 'Low' : 'Medium'} priority</div>
                 <div className="chat-body">
@@ -100,7 +101,8 @@ export default function AiReview({ id, origin, openUrl }) {
                 </div>
               </div>
             ))}
-            {review.dropped_unverified > 0 && <div className="chat-note">{review.dropped_unverified} finding{review.dropped_unverified > 1 ? 's' : ''} the AI suggested could not be verified against this crawl and {review.dropped_unverified > 1 ? 'were' : 'was'} left out.</div>}
+            {review.dropped_unverified > 0 && <div className="chat-note">{review.dropped_unverified} finding{review.dropped_unverified > 1 ? 's' : ''} the AI suggested could not be verified against this crawl and {review.dropped_unverified > 1 ? 'were' : 'was'} left out.
+              {(review.dropped_numbers || []).length > 0 && <> Numbers not found in the crawl data: {review.dropped_numbers.map((d) => `${d.title} (${d.numbers.join(', ')})`).join('; ')}.</>}</div>}
             {review.created_at && <div className="faint" style={{ fontSize: 11.5 }}>Reviewed {new Date(review.created_at).toLocaleString()} · {review.prompt_chars} characters of audit data sent to the model</div>}
           </>
         )}

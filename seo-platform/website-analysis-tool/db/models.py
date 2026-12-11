@@ -275,3 +275,102 @@ class NapListing(Base):
     domain: Mapped[str] = mapped_column(String(255))
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+# ---------------------------------------------------------------- round 51
+# Settings, users, checklist, alerts, AI fixes and AI visibility. All
+# sqlite-compatible (the tests run on in-memory sqlite) and created by
+# migration a1f0c9d2e7b4.
+
+class AppSetting(Base):
+    """One key/value app setting edited in the dashboard Settings page.
+
+    A value here overrides the same setting from .env (see
+    api/appsettings.effective). Secrets (AI key, SMTP password, WhatsApp
+    token) are stored as entered and never returned in full by the API:
+    the GET endpoint masks them."""
+    __tablename__ = "app_settings"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict | list | str | int | float | bool | None] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+USER_ROLES = ("admin", "team", "client")
+
+
+class User(Base):
+    """Dashboard user. No users = single-user mode (everyone is admin),
+    which is how the tool worked before users existed."""
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True)
+    name: Mapped[str] = mapped_column(String(255), default="")
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(16), default="team")
+    # Client users only see these sites. Ignored for admin and team.
+    site_ids: Mapped[list] = mapped_column(JSON, default=list)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Bumped on password change, role change or deactivation: every
+    # session token carries it, so old sessions stop working at once.
+    token_version: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TaskStatus(Base):
+    """A "This week" checklist item the user marked done for one site.
+
+    Keyed by the issue key, which is stable across crawls, so the next
+    crawl can tell whether the problem is really gone (verified) or still
+    there."""
+    __tablename__ = "task_status"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"), index=True)
+    issue_key: Mapped[str] = mapped_column(String(255))
+    title: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(16), default="done")  # done | open
+    marked_crawl_id: Mapped[int | None] = mapped_column(Integer)
+    marked_by: Mapped[str | None] = mapped_column(String(255))
+    marked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (Index("uq_task_status_site_issue", "site_id", "issue_key", unique=True),)
+
+
+class AlertLog(Base):
+    __tablename__ = "alert_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    site_id: Mapped[int | None] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"), index=True)
+    crawl_id: Mapped[int | None] = mapped_column(Integer)
+    channel: Mapped[str] = mapped_column(String(16))  # email | whatsapp
+    ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    message: Mapped[str] = mapped_column(Text, default="")
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AiFix(Base):
+    """A proposed on-page fix (title, meta description, schema) for one page.
+
+    draft -> approved -> pushed (or failed). Nothing is pushed to the
+    live site without an explicit approve."""
+    __tablename__ = "ai_fixes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    crawl_id: Mapped[int] = mapped_column(ForeignKey("crawls.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(32))  # title | meta_description | schema
+    current: Mapped[str] = mapped_column(Text, default="")
+    proposed: Mapped[str] = mapped_column(Text, default="")
+    source: Mapped[str] = mapped_column(String(32), default="rules")  # ai | rules
+    status: Mapped[str] = mapped_column(String(16), default="draft")
+    result: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class VisibilityRun(Base):
+    """One AI visibility check: does the business show up when people ask
+    AI assistants (and Google's AI Overview) about its services?"""
+    __tablename__ = "visibility_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"), index=True)
+    brand: Mapped[str] = mapped_column(String(255), default="")
+    queries: Mapped[list] = mapped_column(JSON, default=list)
+    results: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
