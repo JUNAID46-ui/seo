@@ -27,7 +27,7 @@ export default function NewAudit() {
   const [, t] = useLang();
   const [preset, setPreset] = useState('normal');
   const [adv, setAdv] = useState(false);
-  const [f, setF] = useState({ url: '', client_name: '', ...PRESETS.normal, respect_robots: true, force_nap_refresh: false, rendering: 'auto', list_urls_text: '', competitors_text: '', competitor_ok: false, confirm_permission: false });
+  const [f, setF] = useState({ url: '', client_name: '', ...PRESETS.normal, respect_robots: true, force_nap_refresh: false, rendering: 'auto', list_urls_text: '', competitors_text: '', competitor_ok: false, confirm_permission: false, sitemap_only: true });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
@@ -42,9 +42,10 @@ export default function NewAudit() {
     try {
       if (listUrls.length > 50000) throw new Error(`List mode allows at most 50,000 URLs (got ${listUrls.length.toLocaleString()}).`);
       if (competitors.length && !f.competitor_ok) throw new Error('Tick the competitor box, or clear the competitor list.');
-      const { list_urls_text, competitors_text, competitor_ok, ...rest } = f;
+      const { list_urls_text, competitors_text, competitor_ok, sitemap_only, ...rest } = f;
       const body = { ...rest, client_name: f.client_name || null, ...Object.fromEntries(NUM.map((k) => [k, +f[k]])),
-        url: listUrls.length ? listUrls[0] : f.url, list_urls: listUrls.length ? listUrls : null };
+        url: listUrls.length ? listUrls[0] : f.url, list_urls: listUrls.length ? listUrls : null,
+        sitemap_scope: sitemap_only && !listUrls.length ? 'posts_pages' : null };
       const c = await api('/api/crawls', { method: 'POST', body: JSON.stringify(body) });
       const ids = [c.id];
       for (const url of competitors) {
@@ -108,6 +109,8 @@ export default function NewAudit() {
             <label className="check" style={{ marginBottom: 8 }}><input type="checkbox" checked={f.force_nap_refresh} onChange={set('force_nap_refresh')} /> Re-check Google Business Profile (ignore the cached listing for this site)</label>
           </div>}
 
+          <label className="check" style={{ margin: '12px 0 2px' }}><input type="checkbox" checked={f.sitemap_only && !listUrls.length} disabled={!!listUrls.length} onChange={set('sitemap_only')} /> {t('Only posts and pages from the sitemap')}</label>
+          <small className="muted" style={{ display: 'block', marginLeft: 22 }}>{listUrls.length ? 'Off while a URL list is given: list mode crawls exactly your URLs.' : t('Skips tags, categories, authors, date archives and everything else, and does not follow links. Untick for a full crawl.')}</small>
           <label className="check" style={{ margin: '12px 0 14px' }}><input type="checkbox" checked={f.confirm_permission} onChange={set('confirm_permission')} required /> I have written authorisation from the site owner to crawl this site.</label>
           {error && <p className="err">{error}</p>}
           <button className="btn solid" disabled={busy} style={{ height: 32, padding: '0 16px' }}>{busy ? 'Queuing' : t('Start crawl')}</button>

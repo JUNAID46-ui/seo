@@ -138,6 +138,7 @@ class CrawlIn(BaseModel):
     respect_robots: bool = True
     rendering: str = Field("auto", pattern="^(auto|raw|js)$", description="auto renders in a browser when the HTML is an empty shell")
     list_urls: list[str] | None = Field(None, max_length=50000, description="List mode: crawl exactly these URLs and do not follow links")
+    sitemap_scope: str | None = Field(None, pattern="^posts_pages$", description="posts_pages: crawl only the post and page URLs from the sitemap (no tags, categories, authors or other archives) and do not follow links")
     client_name: str | None = None
     confirm_permission: bool = Field(False, description="The owner of this site has given permission to audit it.")
 
@@ -1405,13 +1406,26 @@ def report_html(crawl_id: int, s: Session = Depends(db), lang: str | None = Quer
 
 
 # ---------- PDF Studio (designed reports) ----------
+PDF_STUDIO_DOWN = ("PDF Studio is not running. The Designed PDF is made by the separate PDF Studio "
+                   "service, which starts only with docker-compose.full-platform.yml. "
+                   "The normal PDF report works without it.")
+
+
+def _pdf_studio_down(e: Exception) -> str:
+    """Plain message for the dashboard. A connection or DNS failure means the
+    service is simply not part of this setup; anything else keeps its detail."""
+    if isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)) or "Name or service not known" in str(e):
+        return PDF_STUDIO_DOWN
+    return f"PDF Studio at {settings.paperform_url} did not answer properly: {e}"
+
+
 @app.get("/api/pdf-studio/options", dependencies=[Depends(require_api_token)])
 def pdf_studio_options():
     from reports import paperform
     try:
         o = paperform.options()
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(503, f"PDF Studio is not reachable at {settings.paperform_url}: {e}")
+        raise HTTPException(503, _pdf_studio_down(e))
     return {"templates": o.get("templates"), "cover_styles": o.get("cover_styles"), "typography": o.get("typography"),
             "chart_palettes": o.get("chart_palettes"), "statuses": o.get("statuses"), "paper": o.get("paper")}
 
@@ -1430,6 +1444,6 @@ def report_designed(crawl_id: int, template_id: str = "northstar", cover_style: 
     except RuntimeError as e:
         raise HTTPException(502, str(e))
     except httpx.HTTPError as e:
-        raise HTTPException(503, f"PDF Studio is not reachable at {settings.paperform_url}: {e}")
+        raise HTTPException(503, _pdf_studio_down(e))
     domain = s.get(Site, c.site_id).domain
     return Response(pdf, media_type="application/pdf", headers={"content-disposition": f'inline; filename="seo-audit-{domain}-designed.pdf"'})

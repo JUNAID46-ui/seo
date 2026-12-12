@@ -41,6 +41,8 @@ const UR = {
   'Saved': 'Save ho gaya',
   'Test connection': 'Connection test karein',
   'Start crawl': 'Crawl shuru karein',
+  'Only posts and pages from the sitemap': 'Sirf sitemap ke posts aur pages',
+  'Skips tags, categories, authors, date archives and everything else, and does not follow links. Untick for a full crawl.': 'Tags, categories, authors, date archives aur baaqi sab chhod deta hai, aur links follow nahi karta. Poora crawl chahiye to tick hata dein.',
   'Advanced': 'Advanced',
   'Quick': 'Jaldi',
   'Normal': 'Normal',

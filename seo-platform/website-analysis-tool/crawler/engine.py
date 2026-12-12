@@ -19,6 +19,7 @@ from crawler.robots import allows
 from crawler.guard import detect_block, is_thin
 from crawler.ssrf import SSRFBlockedError, validate_crawl_target
 from db.models import Crawl, Link, Page, PageHtml, ProgressLog, Site, SitemapUrl
+from crawler.sitemap_scope import POSTS_PAGES, is_archive_sitemap, is_archive_url, pick_children
 from db.session import session_scope
 
 def log_progress(crawl_id: int, msg: str):
@@ -112,13 +113,17 @@ def sitemap_generator(url: str, body: str) -> str:
     return "Unknown"
 
 
-async def read_sitemaps(client: httpx.AsyncClient, origin: str, robots_txt: str, limit: int = 50000):
+async def read_sitemaps(client: httpx.AsyncClient, origin: str, robots_txt: str, limit: int = 50000, scope: str | None = None):
+    # scope "posts_pages": read only post and page sitemaps and drop archive
+    # URLs (tags, categories, authors ...). See crawler/sitemap_scope.py.
     declared = re.findall(r"(?im)^sitemap:\s*(\S+)", robots_txt)
     queue = list(dict.fromkeys(declared + [origin + "/sitemap.xml", origin + "/sitemap_index.xml"]))
     seen, urls, files = [], [], []
     while queue and len(seen) < 60 and len(urls) < limit:
         sm = queue.pop(0)
         if sm in seen:
+            continue
+        if scope == POSTS_PAGES and is_archive_sitemap(sm):
             continue
         seen.append(sm)
         try:
@@ -138,8 +143,11 @@ async def read_sitemaps(client: httpx.AsyncClient, origin: str, robots_txt: str,
         info.update({"kind": "index" if re.search(r"<sitemapindex", r.text, re.I) else "urlset", "count": len(locs), "lastmod_max": max(lastmods) if lastmods else None})
         files.append(info)
         if info["kind"] == "index":
-            queue.extend(l for l in locs if l not in seen)
+            children = pick_children(locs) if scope == POSTS_PAGES else locs
+            queue.extend(l for l in children if l not in seen)
         else:
+            if scope == POSTS_PAGES:
+                locs = [u for u in locs if not is_archive_url(u)]
             urls.extend({"url": normalize(u, origin), "sitemap": final} for u in locs)
     return [u for u in urls if u["url"]], seen, files
 
@@ -495,6 +503,7 @@ async def crawl_site(crawl_id: int) -> dict:
     rendering = opts.get("rendering", "auto")  # auto | raw | js
     list_urls = [u for u in (normalize(x, start) for x in (opts.get("list_urls") or [])) if u]
     list_mode = bool(list_urls)
+    sitemap_scope = opts.get("sitemap_scope") or None
     origin = f"{urlsplit(start).scheme}://{urlsplit(start).netloc}"
     host = bare_host(urlsplit(start).hostname)
     internal = lambda u: bare_host(urlsplit(u).hostname or "") == host
@@ -528,7 +537,7 @@ async def crawl_site(crawl_id: int) -> dict:
         except httpx.HTTPError:
             pass
         log_progress(crawl_id, "Reading sitemaps")
-        sm_urls, sitemaps, sitemap_files = await read_sitemaps(client, origin, robots_txt)
+        sm_urls, sitemaps, sitemap_files = await read_sitemaps(client, origin, robots_txt, scope=sitemap_scope)
         with session_scope() as s:
             if sm_urls:
                 s.execute(insert(SitemapUrl), [{"crawl_id": crawl_id, **u} for u in sm_urls])
@@ -592,6 +601,18 @@ async def crawl_site(crawl_id: int) -> dict:
         # the threshold at once, and only one may drain the store at a time.
         html_flush_lock = asyncio.Lock()
         links: list[dict] = []
+        # After the preflight, so `host` is the final host (example.com may
+        # redirect to www.example.com, which is what the sitemap lists).
+        if sitemap_scope == POSTS_PAGES and not list_mode:
+            # Crawl exactly the post and page URLs from the sitemap, like list
+            # mode: no link following, so tags and categories are never reached.
+            scoped = list(dict.fromkeys(u["url"] for u in sm_urls if internal(u["url"])))[:max_pages]
+            if scoped:
+                list_urls, list_mode = scoped, True
+                log_progress(crawl_id, f"Sitemap mode: crawling {len(scoped)} post and page URLs only (no tags, categories or authors)")
+            else:
+                list_urls, list_mode = [start], True
+                log_progress(crawl_id, "Sitemap mode: no post or page URLs found in the sitemap, so only the start URL is crawled")
         externals: dict[str, str] = {}
         # In list mode the dashboard sends the first listed URL as `start` too,
         # so pre-seeding `seen` with `start` would silently drop that URL (and
@@ -736,7 +757,7 @@ async def crawl_site(crawl_id: int) -> dict:
 
         # Sitemap URLs never reached by links = orphan candidates. Fetch them to know their status.
         # Skipped when cancelled: the partial crawl is saved as-is.
-        orphans = [] if cancelled else list(dict.fromkeys(u["url"] for u in sm_urls if u["url"] not in seen and internal(u["url"])))[: int(opts.get("sitemap_check", max(200, max_pages - len(pages))))]
+        orphans = [] if (cancelled or sitemap_scope == POSTS_PAGES) else list(dict.fromkeys(u["url"] for u in sm_urls if u["url"] not in seen and internal(u["url"])))[: int(opts.get("sitemap_check", max(200, max_pages - len(pages))))]
         if orphans:
             log_progress(crawl_id, f"Checking {len(orphans)} sitemap URLs not found by crawling")
             for u in orphans:
