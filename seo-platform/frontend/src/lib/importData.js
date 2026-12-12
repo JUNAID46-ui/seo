@@ -16,7 +16,6 @@
 // so the same code is unit-tested in Node.
 import * as XLSX from 'xlsx';
 import { parseCsv, rowsToMarkup, rowsToInvoiceItems } from './csv.js';
-import { parseAiChat, buildSectionBody } from './aiChat.js';
 import { uid } from './document.js';
 
 export const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
@@ -24,6 +23,15 @@ export const MAX_IMPORT_ROWS = 500;
 
 const clampStr = (v, max) => String(v ?? '').trim().slice(0, max);
 const cleanName = (v) => clampStr(v, 150).replace(/[.,;]+$/, '').trim();
+
+// Neutral starter text for an imported section that arrives with a heading
+// but no body. The rich, heading-aware starter bodies are produced by the
+// backend parser (AiDocumentParser::buildSectionBody); this module stays
+// pure and offline, so it only leaves a clear note for the writer.
+const starterBody = (heading, ctx = {}) => {
+  const who = [ctx.company ? `Prepared by ${ctx.company}` : null, ctx.client ? `for ${ctx.client}` : null].filter(Boolean).join(' ');
+  return `${who ? `${who}. ` : ''}Write the ${String(heading || 'section').toLowerCase()} content here.`;
+};
 
 // ---------------------------------------------------------------------------
 // Google Sheets URL → published CSV export URL
@@ -166,11 +174,11 @@ export function jsonToPatch(obj) {
   if (Array.isArray(rawSections) && rawSections.length) {
     const ctx = { company: patch.company_name, client: patch.client_name, amounts: [], steps: [], sentences: [], category: patch.category || 'proposal', city: null };
     patch.sections = rawSections.slice(0, 30).map((s) => {
-      if (typeof s === 'string') return { heading: clampStr(s, 180), body: buildSectionBody(s, ctx) };
+      if (typeof s === 'string') return { heading: clampStr(s, 180), body: starterBody(s, ctx) };
       if (s && typeof s === 'object') {
         const heading = clampStr(s.heading || s.title || s.name || '', 180);
         if (!heading) return null;
-        const body = typeof s.body === 'string' ? s.body : typeof s.content === 'string' ? s.content : buildSectionBody(heading, ctx);
+        const body = typeof s.body === 'string' ? s.body : typeof s.content === 'string' ? s.content : starterBody(heading, ctx);
         return { heading, body: clampStr(body, 20000) };
       }
       return null;
@@ -405,17 +413,23 @@ export function looksTabular(text) {
 }
 
 /**
- * Free text import: tabular text → rows; anything else → the aiChat
- * parser turns it into document fields/sections (same as AI Chat).
+ * Free text import: tabular text → rows; anything else needs the chat
+ * parser, which runs on the server (POST /api/ai-chat). Pass that call in
+ * as `parse` (it must return `{ patch, appliedSummary?, checklist? }`).
+ * Without it, non-tabular text is rejected with a clear message instead
+ * of crashing on a parser that is not part of the browser bundle.
  */
-export function parseTextImport(text, doc = {}) {
+export async function parseTextImport(text, doc = {}, { parse } = {}) {
   if (!String(text || '').trim()) throw new Error('Paste some text first. — Pehle kuch text paste karein.');
   if (looksTabular(text)) {
     const rows = parseRowsText(text);
     if (rows.length >= 2) return { kind: 'rows', rows, columns: rows[0], source: 'text-table' };
   }
-  const result = parseAiChat({ message: text, doc });
-  // parseAiChat always sets patch.evidence (possibly empty) — only other
+  if (typeof parse !== 'function') {
+    throw new Error('Plain sentences are understood by the AI chat. Paste this text into the chat instead, or paste a table (CSV/TSV).');
+  }
+  const result = (await parse({ message: text, doc })) || {};
+  // The parser always sets patch.evidence (possibly empty) — only other
   // keys count as "understood something".
   const meaningful = Object.keys(result.patch || {}).filter((k) => k !== 'evidence');
   if (!meaningful.length) {

@@ -2,13 +2,15 @@
 // Used by the runnable harness (frontend/test-mlops-eval.mjs) and by
 // test-mlops.mjs. The PHP mirror is backend/app/Support/Mlops/MlopsEvaluator.php
 // (same golden sets — keep the two in sync).
-//   (a) chatbot patch accuracy — rule parser (parseAiChat) on fixed prompts
+//   (a) chatbot patch accuracy — the rule parser now lives on the backend
+//       (AiDocumentParser.php), so it is scored by MlopsEvaluator.php only.
+//       This harness reports it as skipped instead of crashing on a parser
+//       that no longer exists in the browser bundle.
 //   (b) RAG precision@5 / recall — keyword retrieval on a fixed synthetic
 //       corpus with labelled relevant ids
 //   (c) anomaly precision/recall — statistical detection on synthetic
 //       labelled series (spikes/dips planted at known positions)
 // The LLM parts are SKIPPED and labelled when no key is set — never faked.
-import { parseAiChat } from './aiChat.js';
 import { rankCandidates } from './rag.js';
 import { detectAnomalies } from './anomaly.js';
 import { REGISTRY } from './mlops.js';
@@ -41,16 +43,11 @@ export const ANOMALY_GOLDEN = [
 ];
 
 export function evalChatbot() {
-  let correct = 0;
-  const details = [];
-  for (const [message, category, frag] of CHAT_GOLDEN) {
-    const patch = parseAiChat({ message, doc: {} }).patch || {};
-    const hay = `${patch.title || ''} ${patch.company_name || ''} ${patch.client_name || ''}`;
-    const ok = patch.category === category && (frag === null || hay.includes(frag));
-    if (ok) correct++;
-    details.push({ prompt: message, expected_category: category, got_category: patch.category || null, pass: ok });
-  }
-  return { accuracy: Math.round((correct / CHAT_GOLDEN.length) * 1000) / 1000, correct, total: CHAT_GOLDEN.length, details };
+  return {
+    skipped: true,
+    reason: 'The chat rule parser runs on the backend (AiDocumentParser.php). Its accuracy is scored by backend/app/Support/Mlops/MlopsEvaluator.php.',
+    total: CHAT_GOLDEN.length,
+  };
 }
 
 export function evalRag() {
@@ -94,7 +91,6 @@ export function runEval() {
   const rag = evalRag();
   const anomaly = evalAnomaly();
   const scores = {
-    chatbot_patch_accuracy: chat.accuracy,
     rag_precision_at_5: rag.precision_at_5,
     rag_recall_at_5: rag.recall_at_5,
     anomaly_precision: anomaly.precision,
@@ -108,7 +104,7 @@ export function runEval() {
   }
   return {
     generated_at: new Date().toISOString(),
-    mode: 'offline — LLM parts skipped (no API key in eval); rule/keyword/statistical paths only',
+    mode: 'offline — LLM parts skipped (no API key in eval); keyword/statistical paths only. Chat parser accuracy is scored by the backend evaluator.',
     scores,
     baselines,
     failures,

@@ -146,6 +146,8 @@ def test_found_row_returns_google_and_site_sides(client):
     assert body["site"]["name"] == "PackBoxes"
     assert body["site"]["address"] == "Unit 1, Mill Lane, Birmingham B1 1AA"
     assert body["site"]["phone"] == "1214960000"  # _site_nap returns the NSN
+    # ...and the display copy keeps the leading 0 the site actually shows.
+    assert body["site"]["phone_display"].replace(" ", "") == "01214960000"
     assert "Mon-Fri 9am-5pm" in body["site"]["hours"]
     assert body["site"]["website"] == "https://packboxes.co.uk/"
 

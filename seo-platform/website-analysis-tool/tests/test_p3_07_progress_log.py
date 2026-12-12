@@ -38,7 +38,7 @@ for _tbl in (Page.__table__, Link.__table__):
         _tbl.indexes.discard(_idx)
 
 ROOT = Path(__file__).resolve().parent.parent
-NEW_REVISION = "b7c4e2a91f05"  # head moved by the linking migration (rounds tree)
+NEW_REVISION = "a1f0c9d2e7b4"  # head moved by the settings/users migration
 PREVIOUS_HEAD = "9f2c41a7b8d0"
 
 

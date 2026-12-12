@@ -39,6 +39,11 @@ final class AiChatLlm
         $this->llm = $llm ?? new LlmAdapter();
     }
 
+    public function lastError(): ?string
+    {
+        return $this->llm->lastError();
+    }
+
     public function isConfigured(): bool
     {
         return $this->llm->isConfigured();
@@ -94,7 +99,9 @@ final class AiChatLlm
         $system = self::systemPrompt($retrieved, $researchFacts);
         $user = 'Message: '.$message."\nCurrent document: category=".($doc['category'] ?? '').', title='.($doc['title'] ?? '').', company='.($doc['company_name'] ?? '').', client='.($doc['client_name'] ?? '').', sections='.count($doc['sections'] ?? []).'.';
         $patch = $this->llm->completeJson($system, $user);
-        if ($patch === null) {
+        // Retry only when the model answered with something that was not JSON;
+        // a rejected key, missing model or quota error will not fix itself.
+        if ($patch === null && $this->llm->lastError() === LlmAdapter::ERR_NOT_JSON) {
             $patch = $this->llm->completeJson(
                 $system."\nYour previous reply was not valid JSON. Reply with ONLY the JSON object, no markdown fences, no extra text.",
                 $user

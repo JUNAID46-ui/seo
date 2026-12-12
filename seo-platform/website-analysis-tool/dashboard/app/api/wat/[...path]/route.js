@@ -27,6 +27,27 @@ function upstreamUrl(path, search) {
   return `${UPSTREAM.replace(/\/+$/, '')}/${clean}${search || ''}`;
 }
 
+// Login sessions (multi-user mode). The API hands out a signed session
+// token on /api/auth/login and /api/auth/setup; the proxy keeps it in an
+// httpOnly cookie, so page scripts can never read it, and sends it on as
+// X-WAT-Session. Logout clears the cookie.
+const SESSION_COOKIE = 'wat_session';
+const SESSION_MAX_AGE = 12 * 3600;
+
+function readCookie(request, name) {
+  const raw = request.headers.get('cookie') || '';
+  for (const part of raw.split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === name) return decodeURIComponent(v.join('='));
+  }
+  return '';
+}
+
+function sessionCookie(value, maxAge) {
+  const secure = process.env.WAT_COOKIE_SECURE === '1' ? '; Secure' : '';
+  return `${SESSION_COOKIE}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}`;
+}
+
 async function proxy(request, path) {
   const token = process.env.WAT_API_TOKEN;
   if (!token) {
@@ -42,6 +63,9 @@ async function proxy(request, path) {
   const accept = request.headers.get('accept');
   if (accept) headers.set('accept', accept);
   headers.set('authorization', `Bearer ${token}`);
+  const session = readCookie(request, SESSION_COOKIE);
+  if (session) headers.set('x-wat-session', session);
+  const cleanPath = (Array.isArray(path) ? path.join('/') : String(path || '')).replace(/^\/+/, '');
   const method = request.method.toUpperCase();
   const hasBody = method !== 'GET' && method !== 'HEAD';
   let res;
@@ -60,7 +84,23 @@ async function proxy(request, path) {
   for (const [k, v] of res.headers.entries()) {
     if (!HOP_HEADERS.has(k.toLowerCase())) outHeaders.set(k, v);
   }
-  return new Response(await res.arrayBuffer(), { status: res.status, headers: outHeaders });
+  let body = await res.arrayBuffer();
+  if (cleanPath === 'api/auth/logout') {
+    outHeaders.append('set-cookie', sessionCookie('', 0));
+  } else if (res.ok && (cleanPath === 'api/auth/login' || cleanPath === 'api/auth/setup')) {
+    // Move the token into the cookie and keep it out of the page.
+    try {
+      const data = JSON.parse(new TextDecoder().decode(body));
+      if (data.token) {
+        outHeaders.append('set-cookie', sessionCookie(data.token, SESSION_MAX_AGE));
+        delete data.token;
+        body = new TextEncoder().encode(JSON.stringify(data));
+      }
+    } catch { /* not JSON: pass through */ }
+  } else if (res.status === 401 && session) {
+    outHeaders.append('set-cookie', sessionCookie('', 0));
+  }
+  return new Response(body, { status: res.status, headers: outHeaders });
 }
 
 export async function GET(request, { params }) { return proxy(request, (await params).path); }

@@ -146,11 +146,11 @@ check('drift: percentile math (p50/p95) is correct', () => {
 });
 
 // ---------- 4. Eval golden sets (offline paths) ----------
-check('eval: chatbot patch accuracy meets baseline on fixed prompts', () => {
+check('eval: chatbot patch accuracy is reported as skipped (scored by the backend evaluator)', () => {
   const result = runEval();
-  assert.ok(result.scores.chatbot_patch_accuracy >= REGISTRY.eval_baselines.chatbot_patch_accuracy);
-  assert.equal(result.scores.chatbot_patch_accuracy, 1);
-  assert.equal(result.detail.chatbot.correct, 5);
+  assert.equal(result.detail.chatbot.skipped, true);
+  assert.match(result.detail.chatbot.reason, /MlopsEvaluator\.php/);
+  assert.equal(result.scores.chatbot_patch_accuracy, undefined, 'no fake score is invented');
 });
 
 check('eval: RAG precision@5 and recall meet baseline on fixed queries', () => {

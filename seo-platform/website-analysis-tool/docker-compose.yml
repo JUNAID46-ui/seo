@@ -46,7 +46,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://wat:${POSTGRES_PASSWORD}@postgres:5432/wat
       REDIS_URL: redis://redis:6379/0
-      CORS_ORIGINS: http://localhost:3000
+      CORS_ORIGINS: http://localhost:${WAT_DASHBOARD_PORT:-3000}
       PAPERFORM_URL: http://paperform-api
       # Tamper-proofing: Python must not try to write __pycache__ into the
       # read-only image (harmless if it does, but noisy); HOME points at
@@ -70,7 +70,7 @@ services:
     tmpfs:
     - /tmp:size=512m,noexec,nosuid,nodev
     ports:
-    - 8000:8000
+    - ${WAT_API_PORT:-8000}:8000
     depends_on:
       postgres:
         condition: service_healthy
@@ -106,7 +106,7 @@ services:
   # RETENTION_DAYS is 0, so this service is harmless with the default config.
   wat-beat:
     build: .
-    command: celery -A worker.tasks beat -l info
+    command: celery -A worker.tasks beat -l info -s /tmp/celerybeat-schedule
     env_file: .env
     environment:
       DATABASE_URL: postgresql+psycopg://wat:${POSTGRES_PASSWORD}@postgres:5432/wat
@@ -155,7 +155,7 @@ services:
     - /tmp:size=64m,noexec,nosuid,nodev
     - /app/.next/cache:size=128m,noexec,nosuid,nodev
     ports:
-    - 3000:3000
+    - ${WAT_DASHBOARD_PORT:-3000}:3000
     depends_on:
     - api
 volumes:

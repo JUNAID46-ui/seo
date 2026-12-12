@@ -41,12 +41,32 @@ def _site_nap(c: Ctx) -> dict:
     names = Counter((p.get("og") or {}).get("og:site_name") or "" for p in c.html)
     names.pop("", None)
     if not names:
-        suffixes = Counter()
+        # Brand from title segments ("Page | Brand", or "Brand | tagline" on
+        # the homepage). A segment scores one per title that carries it as
+        # its first or last part, plus one per page whose footer names it:
+        # the brand sits in the footer of every page, a tagline does not.
+        # (Taking the last segment alone named "Northwind Plumbing | Leeds
+        # Plumbers" as "Leeds Plumbers".)
+        segs = Counter()
         for p in c.html:
-            parts = re.split(r"\s[|\-–—:]\s", p.get("title") or "")
-            if len(parts) > 1 and parts[-1].strip():
-                suffixes[parts[-1].strip()] += 1
-        names = suffixes
+            parts = [x.strip() for x in re.split(r"\s[|\-–—:]\s", p.get("title") or "")]
+            if len(parts) > 1:
+                for seg in {parts[0], parts[-1]}:
+                    if seg:
+                        segs[seg] += 1
+        if segs:
+            footers = [" ".join((f.get("text") or "") for f in (p.get("footers") or [])).lower() for p in c.html]
+            for seg in list(segs):
+                low = seg.lower()
+                segs[seg] += sum(1 for t in footers if low in t)
+            last = Counter()
+            for p in c.html:
+                parts = re.split(r"\s[|\-–—:]\s", p.get("title") or "")
+                if len(parts) > 1 and parts[-1].strip():
+                    last[parts[-1].strip()] += 1
+            # most_common keeps insertion order on ties; break ties toward the
+            # old rule (the last segment) so sites without footers keep it.
+            names = Counter({k: (v, last.get(k, 0)) for k, v in segs.items()})
     if not names:
         for p in c.html:
             for n in ((p.get("nap") or {}).get("schema") or {}).get("names") or []:

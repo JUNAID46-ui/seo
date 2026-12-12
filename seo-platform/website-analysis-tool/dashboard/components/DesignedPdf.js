@@ -26,7 +26,13 @@ export default function DesignedPdf({ id, close }) {
       <div className="help" style={{ width: 'min(560px, 94vw)' }} onMouseDown={(e) => e.stopPropagation()}>
         <h2 style={{ marginBottom: 4 }}>Designed PDF report</h2>
         <p className="muted" style={{ marginTop: 0 }}>Rendered by PDF Studio with a cover, charts and your branding. Takes 2 to 5 seconds.</p>
-        {error && <p className="err">{error}. Check that the pdf-api service is running.</p>}
+        {error && <div className="err" role="alert" style={{ padding: 10 }}>
+          <p style={{ margin: '0 0 8px' }}>{error}</p>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <button className="btn" onClick={close}>Close</button>
+            <a className="btn solid" href={`${API}/api/crawls/${id}/report.pdf`} target="_blank" rel="noopener noreferrer" onClick={close}>Open normal PDF</a>
+          </div>
+        </div>}
         {opt && <>
           <div className="cols2">
             {sel('template_id', 'Template', Object.entries(opt.templates))}

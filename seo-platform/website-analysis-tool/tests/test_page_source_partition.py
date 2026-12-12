@@ -195,3 +195,13 @@ def test_feed_url_waste_still_reports_known_sources():
     found = next((i for i in ctx.issues if i["key"] == "feed-url-waste"), None)
     assert found is not None
     assert "2 feed URLs waste crawl budget" in found["title"]
+
+
+def test_report_headline_counts_use_one_url_set(env):
+    # "We crawled X URLs ... Y of them can appear in Google": X must include
+    # sitemap-only pages, because Y (indexable) does. Before, X counted only
+    # link-found URLs (29) while Y counted the sitemap-only page too.
+    s = env["make"]()
+    totals = pdf_report.report_data(s, env["crawl_id"])["totals"]
+    assert totals["pages"] == 2 and totals["indexable"] == 2
+    assert totals["indexable"] <= totals["pages"]

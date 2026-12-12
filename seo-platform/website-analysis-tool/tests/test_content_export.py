@@ -40,7 +40,7 @@ def _seed(session, pages):
             content_type=spec.get("content_type", "text/html; charset=utf-8"),
             title=spec.get("title", "T"), meta_description=spec.get("meta", "M"),
             h1=spec.get("h1", ["H1"]), headings={},
-            canonical=spec.get("canonical"),
+            canonical=spec.get("canonical"), final_url=spec.get("final_url"),
             word_count=spec.get("word_count", 100)))
         if spec.get("html") is not None:
             session.add(PageHtml(
@@ -256,3 +256,25 @@ def test_cli_prints_summary(tmp_path, capsys):
     out = capsys.readouterr().out
     assert f"crawl {crawl_id}: 2 pages exported, 4 skipped, 6 total" in out
     assert "content-export-crawl-" in out and ".zip" in out
+
+
+def test_redirect_listed_under_its_own_url_not_its_target(tmp_path):
+    """A 301 used to be listed under its destination (final_url), so the
+    index carried the destination URL twice: once skipped, once exported."""
+    import csv as _csv
+    engine = _sqlite_engine()
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    session = factory()
+    pages = _rich_pages()[:2] + [{"url": BASE + "/old-offers/", "status": 301, "title": None,
+                                   "final_url": BASE + "/services/", "html": None}]
+    crawl_id = _seed(session, pages)
+    session.close()
+    outdir = tmp_path / "out"
+    run_content_export.run(crawl_id, outdir, factory)
+    with (outdir / "index.csv").open(encoding="utf-8") as fh:
+        rows = list(_csv.DictReader(fh))
+    urls = [r["url"] for r in rows]
+    assert len(urls) == len(set(urls)), urls
+    old = next(r for r in rows if r["url"] == BASE + "/old-offers/")
+    assert old["status"] == "skipped" and old["reason"] == "redirect"

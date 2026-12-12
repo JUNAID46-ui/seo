@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { API, api } from '../../lib/api';
-import { Grid, Status, ThemeToggle, downloadCsv, shortUrl, typing } from '../ui';
+import { Grid, Status, ThemeToggle, downloadCsv, downloadFrom, plural, shortUrl, typing } from '../ui';
 import { buildTabs, derive } from './tabs';
 
 const PAGE_SIZE = 100; // matches the spider /pages + /images + /external + /sitemaps default limit (api/spider.py)
@@ -40,11 +40,18 @@ export default function SpiderView({ id }) {
   const next = useRef(0);
 
   useEffect(() => {
+    // Same guards as CrawlView's poller: nothing lands after unmount, and
+    // a failed poll is cleared by the next good one.
     let stop = false;
+    let timer = null;
+    let pollFailed = false;
+    next.current = 0;
     async function tick() {
       try {
         const p = await api(`/api/crawls/${id}/progress?since=${next.current}`);
+        if (stop) return;
         next.current = p.next;
+        if (pollFailed) { pollFailed = false; setError(''); }
         if (p.lines.length) setLines((l) => [...l, ...p.lines]);
         setStatus(p.status);
         if (p.status === 'done' || p.status === 'failed') {
@@ -54,16 +61,21 @@ export default function SpiderView({ id }) {
             // load one page at a time in the effect below, so only the
             // summary and issues are fetched here.
             const [summary, issues] = await Promise.all(['', '/issues'].map((x) => api(`/api/crawls/${id}${x}`)));
+            if (stop) return;
             setData({ summary, pages: [], pagesTotal: 0, external: [], externalTotal: 0, images: [], imagesTotal: 0, sitemaps: [], sitemapsTotal: 0, issues });
             setReady(true);
           }
           return;
         }
-      } catch (e) { setError(e.message); }
-      if (!stop) setTimeout(tick, 1500);
+      } catch (e) {
+        if (stop) return;
+        pollFailed = true;
+        setError(e.message);
+      }
+      if (!stop) timer = setTimeout(tick, 1500);
     }
     tick();
-    return () => { stop = true; };
+    return () => { stop = true; clearTimeout(timer); };
   }, [id]);
 
   // Spider /pages, /images, /external and /sitemaps, one page at a time
@@ -72,22 +84,38 @@ export default function SpiderView({ id }) {
   // active tab uses. The old code fetched /external and /sitemaps with no
   // limit, so a crawl with a huge external-link or sitemap set returned
   // every row in one payload.
+  // The first load (and every return to page 1) fetches all four sources,
+  // because the overview panel shows every tab's total. Turning pages
+  // after that only fetches the source the active tab shows: the old code
+  // made four requests per page turn and threw three of them away.
+  const activeSource = (() => {
+    const t = tabKey === 'custom' ? null : tabKey;
+    if (t === 'images' || t === 'external' || t === 'sitemaps') return t;
+    return 'pages';
+  })();
   useEffect(() => {
     if (!ready) return;
     let stop = false;
     setPageLoading(true);
     const q = `limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`;
-    Promise.all([api(`/api/crawls/${id}/spider/pages?${q}`), api(`/api/crawls/${id}/spider/images?${q}`), api(`/api/crawls/${id}/spider/external?${q}`), api(`/api/crawls/${id}/spider/sitemaps?${q}`)]).then(([pages, images, external, sitemaps]) => {
+    const names = page === 0 ? ['pages', 'images', 'external', 'sitemaps'] : [activeSource];
+    Promise.all(names.map((n) => api(`/api/crawls/${id}/spider/${n}?${q}`))).then((res) => {
       if (stop) return;
+      const got = Object.fromEntries(names.map((n, i) => [n, res[i]]));
       // The page fell past the end of the active source: fall back to the
       // first page instead of showing an empty grid for a source with rows.
-      const active = { pages, images, external, sitemaps }[tab?.source] || pages;
-      if (!(active.rows || []).length && (active.total || 0) > 0 && page > 0) { setPage(0); return; }
-      setData((d) => (d ? { ...d, pages: pages.rows ?? [], pagesTotal: pages.total ?? 0, images: images.rows ?? [], imagesTotal: images.total ?? 0, external: external.rows ?? [], externalTotal: external.total ?? 0, sitemaps: sitemaps.rows ?? [], sitemapsTotal: sitemaps.total ?? 0 } : d));
+      const active = got[activeSource] || got.pages;
+      if (active && !(active.rows || []).length && (active.total || 0) > 0 && page > 0) { setPage(0); return; }
+      setData((d) => {
+        if (!d) return d;
+        const nd = { ...d };
+        for (const n of names) { nd[n] = got[n].rows ?? []; nd[`${n}Total`] = got[n].total ?? 0; }
+        return nd;
+      });
       setPageLoading(false);
     }).catch((e) => { if (!stop) { setError(e.message); setPageLoading(false); } });
     return () => { stop = true; };
-  }, [id, ready, page]);
+  }, [id, ready, page, page === 0 ? '' : activeSource]);
 
   // derive() runs over the loaded page only (P2-05): duplicate, orphan and
   // canonical-target checks are page-scoped on crawls over 100 pages.
@@ -121,16 +149,7 @@ export default function SpiderView({ id }) {
     setExporting(true);
     setExportError('');
     try {
-      const r = await fetch(`${API}/api/crawls/${id}/spider/export-full.xlsx`, { cache: 'no-store' });
-      if (!r.ok) {
-        const d = await r.json().catch(() => ({}));
-        throw new Error(d.detail || `Full report export failed (${r.status})`);
-      }
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(await r.blob());
-      a.download = `spider-export-crawl-${id}.xlsx`;
-      a.click();
-      URL.revokeObjectURL(a.href);
+      await downloadFrom(`${API}/api/crawls/${id}/spider/export-full.xlsx`, `spider-export-crawl-${id}.xlsx`, 'Full report export');
     } catch (e) {
       setExportError(e.message);
     }
@@ -147,7 +166,7 @@ export default function SpiderView({ id }) {
       if (e.key === '[') go({ tab: keys[(i - 1 + keys.length) % keys.length], f: null, u: null });
       if (e.key === '/') { e.preventDefault(); document.getElementById('spider-q')?.focus(); }
       if (e.key === 'e' && tab && !isCustom) downloadCsv(`${tab.key}-${filterName}.csv`.replace(/\s+/g, '_'), tab.cols, rows);
-      if (e.key === 'Escape') go({ u: null });
+      if (e.key === 'Escape' && cursor) go({ u: null });
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
@@ -233,7 +252,7 @@ export default function SpiderView({ id }) {
       )}
       <footer className="statusbar">
         <span>{mode}</span><span><i className={`dot ${status || ''}`} />{status === 'done' ? 'Completed' : status || 'loading'}</span>
-        {data && <><span>{urlCount} URLs</span><span>Average response {avgMs} ms</span><span>{data.externalTotal ?? data.external.length} external links</span><span>{data.imagesTotal ?? data.images.length} images</span></>}
+        {data && <><span>{plural(urlCount, 'URL')}</span><span title="Mean response time of the URLs loaded on this page of results">Average response {avgMs} ms (this page)</span><span>{plural(data.externalTotal ?? data.external.length, 'external link')}</span><span>{plural(data.imagesTotal ?? data.images.length, 'image')}</span></>}
         <span className="right"><kbd>[</kbd> <kbd>]</kbd> tabs <kbd>j</kbd>/<kbd>k</kbd> rows <kbd>/</kbd> search <kbd>e</kbd> export</span>
       </footer>
     </div>
@@ -244,10 +263,16 @@ export default function SpiderView({ id }) {
 function Detail({ id, url, close }) {
   const [d, setD] = useState(null);
   const [tab, setTab] = useState('details');
-  useEffect(() => { setD(null); api(`/api/crawls/${id}/url?u=${encodeURIComponent(url)}`).then(setD).catch((e) => setD({ error: e.message })); }, [id, url]);
+  useEffect(() => {
+    // Only the newest request may land (j / k through rows fires one per row).
+    let stop = false;
+    setD(null);
+    api(`/api/crawls/${id}/url?u=${encodeURIComponent(url)}`).then((x) => { if (!stop) setD(x); }).catch((e) => { if (!stop) setD({ error: e.message }); });
+    return () => { stop = true; };
+  }, [id, url]);
   const p = d?.page;
   const kv = (rows) => <div className="kv">{rows.filter(Boolean).map(([k, v]) => [<div key={k + 'k'}>{k}</div>, <div key={k + 'v'}>{v ?? <span className="faint">-</span>}</div>])}</div>;
-  const tabs = p ? [['details', 'URL Details'], ['inlinks', `Inlinks ${d.inlinks.length}`], ['outlinks', `Outlinks ${d.outlinks.length}`], ['images', `Images ${p.image_list.length}`],
+  const tabs = p ? [['details', 'URL Details'], ['inlinks', `Inlinks ${d.inlinks.length}`], ['outlinks', `Outlinks ${d.outlinks.length}`], ['images', `Images ${(p.image_list || []).length}`],
     ['resources', 'Resources'], ['headers', 'HTTP Headers'], ['serp', 'SERP Snippet'], ['render', 'Rendered vs Raw'], ['issues', `Problems ${d.issues.length}`]] : [];
   const title = p?.title || '', meta = p?.meta_description || '';
   return (
@@ -268,7 +293,7 @@ function Detail({ id, url, close }) {
         ])}
         {d && p && tab === 'inlinks' && <Grid active={false} rows={d.inlinks} rowKey={(r, i) => i} cols={[{ key: 'from', label: 'From', cls: 'u', cell: (r) => shortUrl(r.from) }, { key: 'anchor', label: 'Anchor text' }, { key: 'zone', label: 'Link position' }, { key: 'nofollow', label: 'Follow', cell: (r) => (r.nofollow ? 'nofollow' : 'follow') }]} />}
         {d && p && tab === 'outlinks' && <Grid active={false} rows={d.outlinks} rowKey={(r, i) => i} cols={[{ key: 'to', label: 'To', cls: 'u', cell: (r) => (r.internal ? shortUrl(r.to) : r.to) }, { key: 'status', label: 'Status', cell: (r) => (r.status !== undefined ? <Status code={r.status} /> : '') }, { key: 'anchor', label: 'Anchor text' }, { key: 'zone', label: 'Link position' }, { key: 'internal', label: 'Type', cell: (r) => (r.internal ? 'internal' : 'external') }]} />}
-        {p && tab === 'images' && <Grid active={false} rows={p.image_list} rowKey={(r, i) => i} cols={[{ key: 'src', label: 'Image', cls: 'u', cell: (r) => shortUrl(r.src) }, { key: 'alt', label: 'Alt', cell: (r) => (r.alt == null ? <span className="faint">missing</span> : r.alt || <span className="faint">empty</span>) }, { key: 'w', label: 'Width' }, { key: 'h', label: 'Height' }, { key: 'loading', label: 'Loading' }]} />}
+        {p && tab === 'images' && <Grid active={false} rows={p.image_list || []} rowKey={(r, i) => i} cols={[{ key: 'src', label: 'Image', cls: 'u', cell: (r) => shortUrl(r.src) }, { key: 'alt', label: 'Alt', cell: (r) => (r.alt == null ? <span className="faint">missing</span> : r.alt || <span className="faint">empty</span>) }, { key: 'w', label: 'Width' }, { key: 'h', label: 'Height' }, { key: 'loading', label: 'Loading' }]} />}
         {p && tab === 'resources' && kv([['Scripts', p.resources?.scripts], ['Stylesheets', p.resources?.styles], ['Iframes', p.resources?.iframes], ['Forms', p.resources?.forms],
           ['Third party hosts', (p.resources?.third_party || []).join(', ')], ['Heavy widgets', (p.resources?.heavy || []).join(', ')], ['Analytics', p.resources?.analytics ? 'Yes' : 'No'],
           ['Plugin versions', Object.entries(p.resources?.versions || {}).map(([k, v]) => `${k} ${v}`).join(', ')], ['Generator', (p.og?.generator || []).join(', ')]])}

@@ -40,6 +40,8 @@ final class LlmAdapter
 
     public const OPENAI_MODEL = 'gpt-4o-mini';
 
+    public const ERR_NOT_JSON = 'the AI reply was not a JSON object';
+
     public const EMBEDDING_MODEL = 'gemini-embedding-2';
 
     public const EMBEDDING_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:batchEmbedContents';
@@ -52,6 +54,9 @@ final class LlmAdapter
     private ?string $key;
 
     private string $model;
+
+    /** Why the last chat call failed (HTTP status + provider message, never the key), or null. */
+    private ?string $lastError = null;
 
     public function __construct(?string $url = null, ?string $key = null, ?string $model = null, ?callable $fetcher = null)
     {
@@ -70,6 +75,11 @@ final class LlmAdapter
     }
 
     /** True only when a key is configured server-side (the URL always has a default). */
+    public function lastError(): ?string
+    {
+        return $this->lastError;
+    }
+
     public function isConfigured(): bool
     {
         return (bool) $this->key;
@@ -114,29 +124,38 @@ final class LlmAdapter
 
     private function completeJsonInner(string $system, string $user, int $timeoutSeconds = 25): ?array
     {
+        $this->lastError = null;
         if (! $this->isConfigured()) return null;
         $endpoint = str_ends_with(rtrim($this->url, '/'), '/chat/completions')
             ? rtrim($this->url, '/')
             : rtrim($this->url, '/').'/chat/completions';
+        $payload = [
+            'model' => $this->model,
+            'messages' => [
+                ['role' => 'system', 'content' => $system.' Return ONLY a JSON object, no other text.'],
+                ['role' => 'user', 'content' => $user],
+            ],
+        ];
         try {
+            // Both paths hand jsonFromChatResponse the WHOLE response body (the
+            // {"choices":[...]} envelope). httpPost used to return only the
+            // inner message content, so the envelope lookup failed and every
+            // real AI reply was thrown away (only the injected test fetcher,
+            // which returns the envelope, ever worked).
             $raw = $this->fetcher
-                ? ($this->fetcher)($endpoint, [
-                    'model' => $this->model,
-                    'messages' => [
-                        ['role' => 'system', 'content' => $system.' Return ONLY a JSON object, no other text.'],
-                        ['role' => 'user', 'content' => $user],
-                    ],
-                ])
-                : $this->httpPost($endpoint, [
-                    'model' => $this->model,
-                    'messages' => [
-                        ['role' => 'system', 'content' => $system.' Return ONLY a JSON object, no other text.'],
-                        ['role' => 'user', 'content' => $user],
-                    ],
-                ], $timeoutSeconds);
-            if (! is_string($raw) || $raw === '') return null;
-            return self::jsonFromChatResponse($raw);
-        } catch (\Throwable) {
+                ? ($this->fetcher)($endpoint, $payload)
+                : $this->httpPost($endpoint, $payload, $timeoutSeconds);
+            if (! is_string($raw) || $raw === '') {
+                $this->lastError ??= 'empty response from the AI provider';
+                return null;
+            }
+            $json = self::jsonFromChatResponse($raw);
+            if ($json === null) {
+                $this->lastError ??= self::ERR_NOT_JSON;
+            }
+            return $json;
+        } catch (\Throwable $e) {
+            $this->lastError ??= get_class($e);
             return null;
         }
     }
@@ -217,6 +236,7 @@ final class LlmAdapter
         }
     }
 
+    /** POST returning the whole response body on 2xx; on failure null with lastError set. */
     private function httpPost(string $endpoint, array $payload, int $timeoutSeconds): ?string
     {
         $ctx = stream_context_create(['http' => [
@@ -227,10 +247,40 @@ final class LlmAdapter
             'ignore_errors' => true,
         ]]);
         $raw = @file_get_contents($endpoint, false, $ctx);
-        if ($raw === false) return null;
-        $decoded = json_decode($raw, true);
-        $content = is_array($decoded) ? ($decoded['choices'][0]['message']['content'] ?? null) : null;
-        return is_string($content) ? $content : null;
+        if ($raw === false) {
+            $this->lastError = 'could not reach AI_API_URL (network error or timeout)';
+            return null;
+        }
+        $status = 0;
+        foreach ($http_response_header ?? [] as $h) {
+            if (preg_match('#^HTTP/\S+\s+(\d{3})#', $h, $m)) $status = (int) $m[1];
+        }
+        if ($status >= 400) {
+            $this->lastError = self::describeHttpError($status, $raw, $this->model, $this->key);
+            return null;
+        }
+        return $raw;
+    }
+
+    public static function describeHttpError(int $status, string $body, string $model, ?string $key = null): string
+    {
+        $decoded = json_decode($body, true);
+        $err = is_array($decoded) && array_is_list($decoded) ? ($decoded[0] ?? null) : $decoded;
+        $msg = is_array($err) ? ($err['error']['message'] ?? $err['message'] ?? '') : '';
+        if (! is_string($msg) || $msg === '') $msg = trim(strip_tags($body));
+        $msg = trim(preg_replace('/\s+/', ' ', $msg));
+        if ($key !== null && strlen($key) >= 8) $msg = str_replace($key, '***', $msg);
+        $msg = mb_substr($msg, 0, 200);
+        $hint = match (true) {
+            $status === 401 => 'AI key rejected, check AI_API_KEY',
+            $status === 403 => 'AI key has no access to this model or API, check AI_API_KEY',
+            $status === 404 => "model '{$model}' or the AI_API_URL path was not found",
+            $status === 429 => 'rate limit or quota reached on the AI account',
+            $status === 400 => 'request rejected, check AI_API_MODEL and AI_API_URL',
+            $status >= 500 => 'the AI provider is having problems',
+            default => 'the AI provider returned an error',
+        };
+        return $hint.' (HTTP '.$status.($msg !== '' ? ': '.$msg : '').')';
     }
 
     /** Raw POST returning the whole response body (used for embeddings). */

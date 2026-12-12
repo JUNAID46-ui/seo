@@ -9,12 +9,18 @@ import AskChat from './AskChat';
 import LinkingView from './LinkingView';
 import ContentView from './ContentView';
 import AiReview from './AiReview';
-import { CATS, Conf, EFFORT_WORD, Frame, Grid, IMPACT_WORD, Pips, Status, ThemeToggle, date, downloadCsv, shortUrl, typing } from './ui';
+import { AutomationView, FixesView, ProgressView, VisibilityView, WeekView } from './FeatureViews';
+import { useLang } from '../lib/i18n';
+import { canEdit, useSession } from '../lib/session';
+import { CATS, Conf, EFFORT_WORD, Frame, Grid, IMPACT_WORD, Pips, Status, ThemeToggle, date, downloadCsv, healthTone, plural, shortUrl, typing } from './ui';
 
 const VIEWS = [
-  ['overview', 'Overview', 'o'], ['ask', 'Ask AI', 'a'], ['review', 'AI review', 'r'], ['linking', 'Internal links', 'k'], ['content', 'Content export', 'e'], ['causes', 'Root causes', 'c'], ['issues', 'Problems', 'i'], ['urls', 'URLs', 'u'],
-  ['templates', 'Templates', 't'], ['performance', 'Performance', 'p'], ['gsc', 'Search Console', 's'], ['log', 'Crawl log', 'l'],
+  ['overview', 'Overview', 'o'], ['week', 'This week', 'w'], ['progress', 'Progress', 'h'], ['ask', 'Ask AI', 'a'], ['review', 'AI review', 'r'], ['linking', 'Internal links', 'k'], ['content', 'Content export', 'e'], ['causes', 'Root causes', 'c'], ['issues', 'Problems', 'i'], ['urls', 'URLs', 'u'],
+  ['templates', 'Templates', 't'], ['performance', 'Performance', 'p'], ['gsc', 'Search Console', 's'],
+  ['fixes', 'AI fixes', 'f'], ['visibility', 'AI visibility', 'v'], ['automation', 'Automation', 'm'], ['log', 'Crawl log', 'l'],
 ];
+// Views a client login does not get: they change the site or its settings.
+const EDIT_VIEWS = new Set(['fixes', 'automation', 'content']);
 const STEPS = [
   ['Robots.txt and sitemaps', /Reading sitemaps|Sitemap:/], ['Homepage check (protection, JavaScript)', /^Checking http|Homepage HTML|Content is built|Blocked by/], ['Crawl', /Crawled \d+|Crawl finished/],
   ['Sitemap-only and external URLs', /Checking \d+ (sitemap|external)/], ['JavaScript rendering sample', /Rendered http|Rendering with JavaScript/],
@@ -74,13 +80,27 @@ export default function CrawlView({ id }) {
   const [help, setHelp] = useState(false);
   const [designed, setDesigned] = useState(false);
   const next = useRef(0);
+  const session = useSession();
+  const [lang, t] = useLang();
+  const edit = canEdit(session);
+  const views = VIEWS.filter(([k]) => edit || !EDIT_VIEWS.has(k));
 
   useEffect(() => {
+    // Every result is checked against `stop` before it touches state: an
+    // in-flight poll that lands after unmount (or after React StrictMode's
+    // dev double-mount) used to append the same log lines twice. A poll
+    // error is shown while it lasts and cleared by the next good poll,
+    // instead of staying on screen for the rest of the crawl.
     let stop = false;
+    let timer = null;
+    let pollFailed = false;
+    next.current = 0;
     async function tick() {
       try {
         const p = await api(`/api/crawls/${id}/progress?since=${next.current}`);
+        if (stop) return;
         next.current = p.next;
+        if (pollFailed) { pollFailed = false; setError(''); }
         if (p.lines.length) setLines((l) => [...l, ...p.lines]);
         setStatus(p.status);
         if (p.status === 'done' || p.status === 'failed') {
@@ -92,15 +112,20 @@ export default function CrawlView({ id }) {
             // Local listings (P2-08): a missing row is a normal state, not
             // an error — the panel says so instead of breaking the view.
             api(`/api/crawls/${id}/nap-listing`).catch(() => null)]);
+          if (stop) return;
           setData({ summary, issues, causes, napListing });
           if (p.error) setError(p.error);
           return;
         }
-      } catch (e) { setError(e.message); }
-      if (!stop) setTimeout(tick, 1500);
+      } catch (e) {
+        if (stop) return;
+        pollFailed = true;
+        setError(e.message);
+      }
+      if (!stop) timer = setTimeout(tick, 1500);
     }
     tick();
-    return () => { stop = true; };
+    return () => { stop = true; clearTimeout(timer); };
   }, [id]);
 
   // Global keyboard: Ctrl K palette, ? help, / query, g + letter to switch view, Esc to close
@@ -108,21 +133,21 @@ export default function CrawlView({ id }) {
   useEffect(() => {
     const h = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((v) => !v); return; }
-      if (e.key === 'Escape') { if (palette || help) { setPalette(false); setHelp(false); } else if (sp.get('insp')) go({ insp: null }); return; }
-      if (typing(e) || e.ctrlKey || e.metaKey || e.altKey || palette) return;
+      if (e.key === 'Escape') { if (palette || help || designed) { setPalette(false); setHelp(false); setDesigned(false); } else if (sp.get('insp')) go({ insp: null }); return; }
+      if (typing(e) || e.ctrlKey || e.metaKey || e.altKey || palette || designed) return;
       if (e.key === '?') { setHelp((v) => !v); return; }
       if (e.key === '/') { const q = document.getElementById('q'); if (q) { e.preventDefault(); q.focus(); q.select(); } return; }
       if (e.key === 'g') { gPressed.current = Date.now(); return; }
       if (Date.now() - gPressed.current < 1200) {
         const v = VIEWS.find((x) => x[2] === e.key);
         gPressed.current = 0;
-        if (v) { go({ view: v[0], sel: null, insp: null }); return; }
+        if (v) { go({ view: v[0], sel: null, insp: null, cat: null }); return; }
       }
       if (e.key === 'e') window.dispatchEvent(new Event('wb-export'));
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [palette, help, go, sp]);
+  }, [palette, help, designed, go, sp]);
 
   const s = data?.summary;
   // Delete this crawl (round 39, P3-11 follow-up): the list views had a
@@ -152,12 +177,12 @@ export default function CrawlView({ id }) {
   const counts = { causes: data?.causes.length, issues: data?.issues.length, urls: s?.totals.pages || null, templates: s?.totals.templates };
   const rail = (
     <>
-      <div className="rail-group"><Link href="/">All sites</Link><Link href="/new">New audit</Link><Link href={`/spider/${id}`}>SEO Spider view</Link>{STUDIO && <a href={STUDIO} target="_blank" rel="noopener noreferrer">PDF Studio</a>}</div>
+      <div className="rail-group"><Link href={`/spider/${id}`}>SEO Spider view</Link></div>
       {s && <div className="rail-group">
         <div className="rail-head">Crawl #{id}</div>
-        {VIEWS.map(([k, label, key]) => (
-          <a key={k} href={`?view=${k}`} className={view === k ? 'on' : ''} onClick={(e) => { e.preventDefault(); go({ view: k, sel: null, insp: null }); }} title={`g then ${key}`}>
-            <span>{label}</span>{counts[k] != null ? <span className="c">{counts[k]}</span> : <span className="k">g{key}</span>}
+        {views.map(([k, label, key]) => (
+          <a key={k} href={`?view=${k}`} className={view === k ? 'on' : ''} aria-current={view === k ? 'page' : undefined} onClick={(e) => { e.preventDefault(); go({ view: k, sel: null, insp: null, cat: null }); }} title={`g then ${key}`}>
+            <span>{t(label)}</span>{counts[k] != null ? <span className="c">{counts[k]}</span> : <span className="k">g{key}</span>}
           </a>))}
       </div>}
     </>
@@ -168,15 +193,15 @@ export default function CrawlView({ id }) {
     {s.status === 'done' && <>
       <ThemeToggle />
       <a className="btn" href={`${API}/api/crawls/${id}/tasks.csv`}>Task list CSV</a>
-      <a className="btn" href={`${API}/api/crawls/${id}/report.pdf`} target="_blank" rel="noopener noreferrer">PDF</a>
-      <button className="btn solid" onClick={() => setDesigned(true)}>Designed PDF</button>
+      <a className="btn" href={`${API}/api/crawls/${id}/report.pdf${lang === 'ur' ? '?lang=ur' : ''}`} target="_blank" rel="noopener noreferrer" title={lang === 'ur' ? 'PDF in Roman Urdu' : 'PDF report'}>PDF</a>
+      {edit && <button className="btn solid" onClick={() => setDesigned(true)}>Designed PDF</button>}
     </>}
-    <button className="btn" disabled={deleting} onClick={delCrawl}>{deleting ? 'Deleting…' : 'Delete'}</button>
+    {edit && <button className="btn" disabled={deleting} onClick={delCrawl}>{deleting ? 'Deleting…' : 'Delete'}</button>}
   </>;
   const st = s?.stats || {};
   const statusbar = <>
     <span><i className={`dot ${status || ''}`} />{status || 'loading'}</span>
-    {s && <><span>{s.totals.crawled} URLs crawled</span><span>{s.totals.indexable} indexable</span><span>{data.issues.length} problems</span><span>{data.causes.length} root causes</span>
+    {s && <><span>{plural(s.totals.pages ?? s.totals.crawled, 'URL')} crawled</span><span>{s.totals.indexable} indexable</span><span>{plural(data.issues.length, 'problem')}</span><span>{plural(data.causes.length, 'root cause')}</span>
       <span>Platform {s.site.cms || 'unknown'}</span>{s.diff && <span>vs #{s.diff.previous_crawl}: {s.diff.fixed.length} fixed, {s.diff.new.length} new</span>}</>}
   </>;
 
@@ -191,11 +216,16 @@ export default function CrawlView({ id }) {
       {view === 'linking' && <LinkingView id={id} done={s.status === 'done'} />}
       {view === 'content' && <ContentView id={id} done={s.status === 'done'} />}
       {view === 'causes' && <Causes data={data} sel={sp.get('sel')} go={go} />}
-      {view === 'issues' && <Issues data={data} sel={sp.get('sel')} insp={sp.get('insp')} go={go} id={id} />}
+      {view === 'issues' && <Issues data={data} sel={sp.get('sel')} insp={sp.get('insp')} cat={sp.get('cat')} go={go} id={id} />}
       {view === 'urls' && <Urls q={sp.get('q') || ''} insp={sp.get('insp')} cursorUrl={sp.get('sel')} go={go} id={id} totalAll={s.totals.pages} />}
       {view === 'templates' && <Templates data={data} go={go} />}
       {view === 'performance' && <Performance psi={s.psi} />}
       {view === 'gsc' && <Gsc gsc={s.gsc} issues={data.issues} />}
+      {view === 'week' && <WeekView siteId={s.site.id} crawlId={id} edit={edit} openIssue={(iid) => go({ view: 'issues', sel: iid })} />}
+      {view === 'progress' && <ProgressView siteId={s.site.id} />}
+      {view === 'fixes' && edit && <FixesView crawlId={id} done={s.status === 'done'} />}
+      {view === 'visibility' && <VisibilityView siteId={s.site.id} edit={edit} />}
+      {view === 'automation' && edit && <AutomationView siteId={s.site.id} crawlId={id} edit={edit} />}
       {view === 'log' && <div className="scroll"><div className="logbox">{lines.map((l) => `${new Date(l.t).toLocaleTimeString()}  ${l.msg}`).join('\n')}</div></div>}
     </>
   );
@@ -260,7 +290,10 @@ function Overview({ data, go }) {
   const reasonQuery = { Redirect: 'status:3xx', 'Error status': 'status:>=400', noindex: 'robots:noindex', 'Canonicalised to another URL': 'canonical:other', 'Blocked by robots.txt': 'reason:blocked' };
   const color = { 2: 'var(--s2)', 3: 'var(--s3)', 4: 'var(--s4)', 5: 'var(--s5)' };
 
-  const cell = (l, v, q, extra) => <div className={`cell ${q !== undefined ? 'link-cell' : ''}`} onClick={q !== undefined ? () => go({ view: 'urls', q, insp: null, sel: null }) : undefined}><div className="v">{v}{extra}</div><div className="l">{l}</div></div>;
+  // Clickable cells are real buttons for the keyboard (Tab + Enter/Space),
+  // not just divs with a click handler.
+  const act = (fn) => ({ role: 'button', tabIndex: 0, onClick: fn, onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } } });
+  const cell = (l, v, q, extra, cls = '') => <div className={`cell ${q !== undefined ? 'link-cell' : ''} ${cls}`} {...(q !== undefined ? act(() => go({ view: 'urls', q, insp: null, sel: null })) : {})}><div className="v">{v}{extra}</div><div className="l">{l}</div></div>;
   return (
     <div className="ov">
       {issues.some((i) => i.key === 'crawl-coverage') && <div className="notice warn">
@@ -270,27 +303,29 @@ function Overview({ data, go }) {
       {st.mode === 'js' && <div className="notice">
         <b className="ink">Browser crawl.</b> The HTML of this site is an empty shell, so every page was rendered in Chromium before analysis. Raw HTML findings are in the Rendering module.</div>}
       <div className="cells">
-        {cell('Health score', st.health ?? '-', undefined, <small> /100</small>)}
-        {cell('URLs crawled', t.crawled, '')}
-        {cell('Indexable', t.indexable, 'indexable:yes', <small> {Math.round((100 * t.indexable) / Math.max(1, t.crawled))}%</small>)}
+        {cell('Health score', st.health ?? '-', undefined, <small> /100</small>, `health-cell tone-${healthTone(st.health)}`)}
+        {cell('URLs crawled', t.pages ?? t.crawled, '')}
+        {cell('Indexable', t.indexable, 'indexable:yes', <small> {Math.round((100 * t.indexable) / Math.max(1, t.pages ?? t.crawled))}%</small>)}
         {cell('4xx', cls[2].n, 'status:4xx')}
         {cell('5xx and timeouts', cls[3].n, 'status:5xx')}
         {cell('Redirects', cls[1].n, 'status:3xx')}
         {cell('Max depth', maxD, 'depth:>3')}
         {cell('Median TTFB', median != null ? median : '-', undefined, median != null && <small> ms</small>)}
         {cell('In sitemap', t.sitemap, undefined)}
-        <div className="cell link-cell" onClick={() => go({ view: 'causes' })}><div className="v">{causes.length}</div><div className="l">Root causes</div></div>
-        <div className="cell link-cell" onClick={() => go({ view: 'issues' })}><div className="v">{issues.length}<small> ({k.Critical || 0} critical)</small></div><div className="l">Problems</div></div>
+        <div className="cell link-cell" {...act(() => go({ view: 'causes' }))}><div className="v">{causes.length}</div><div className="l">Root causes</div></div>
+        <div className="cell link-cell" {...act(() => go({ view: 'issues', cat: null }))}><div className="v">{issues.length}<small> ({k.Critical || 0} critical)</small></div><div className="l">Problems</div></div>
       </div>
       <div className="ovgrid">
         <section>
           <div className="sec-h"><h2>Root causes by rank</h2><span className="link" onClick={() => go({ view: 'causes' })}>Open</span></div>
           <div className="gridwrap" style={{ maxHeight: 330 }}>
-            <table className="g"><thead><tr><th className="r">#</th><th>Cause</th><th>Impact</th><th>Effort</th><th className="r">Pages</th><th className="r">Problems</th></tr></thead>
+            {causes.length ? <table className="g fixed"><colgroup><col style={{ width: 34 }} /><col /><col style={{ width: 62 }} /><col style={{ width: 86 }} /><col style={{ width: 58 }} /><col style={{ width: 72 }} /></colgroup>
+              <thead><tr><th className="r">#</th><th>Cause</th><th>Impact</th><th>Effort</th><th className="r">Pages</th><th className="r">Problems</th></tr></thead>
               <tbody>{causes.slice(0, 10).map((c, i) => (
-                <tr key={c.id} onClick={() => go({ view: 'causes', sel: c.id })} style={{ cursor: 'pointer' }}>
-                  <td className="r idx">{i + 1}</td><td style={{ color: 'var(--ink)' }}>{c.title}</td><td><Pips n={c.impact} /></td><td>{EFFORT_WORD[c.effort]}</td><td className="r">{c.pages_affected}</td><td className="r">{c.issue_keys.length}</td>
+                <tr key={c.id} {...act(() => go({ view: 'causes', sel: c.id }))} style={{ cursor: 'pointer' }}>
+                  <td className="r idx">{i + 1}</td><td style={{ color: 'var(--ink)' }} title={c.title}>{c.title}</td><td><Pips n={c.impact} /></td><td>{EFFORT_WORD[c.effort]}</td><td className="r">{c.pages_affected}</td><td className="r">{c.issue_keys.length}</td>
                 </tr>))}</tbody></table>
+              : <p className="muted" style={{ padding: 12 }}>No root causes detected.</p>}
           </div>
         </section>
         <section>
@@ -316,7 +351,7 @@ function Overview({ data, go }) {
         <section>
           <div className="sec-h"><h2>Problems by priority</h2></div>
           <table className="g" style={{ width: '100%' }}><tbody>
-            {CATS.map((c) => <tr key={c} onClick={() => go({ view: 'issues', sel: null, cat: c })} style={{ cursor: 'pointer' }}><td>{c}</td><td className="r" style={{ color: 'var(--ink)' }}>{k[c] || 0}</td></tr>)}
+            {CATS.map((c) => <tr key={c} {...act(() => go({ view: 'issues', sel: null, insp: null, cat: c }))} style={{ cursor: 'pointer' }} title={`Show ${c} problems`}><td><span className={`catdot cat-${c.replace(/\s+/g, '-').toLowerCase()}`} />{c}</td><td className="r" style={{ color: 'var(--ink)' }}>{k[c] || 0}</td></tr>)}
           </tbody></table>
         </section>
         <section>
@@ -353,7 +388,7 @@ function LocalListings({ listing }) {
   const rows = [
     ['Business name', val(site.name), val(google?.name)],
     ['Address', val(site.address), val(google?.address)],
-    ['Phone', val(site.phone), val(google?.phone)],
+    ['Phone', val(site.phone_display || site.phone), val(google?.phone)],
     ['Website', link(site.website), link(google?.website)],
     ['Opening hours', lines(site.hours), lines(google?.hours)],
   ];
@@ -419,11 +454,16 @@ function Causes({ data, sel, go }) {
 }
 
 /* ================= Problems ================= */
-function Issues({ data, sel, insp, go, id }) {
+function Issues({ data, sel, insp, cat, go, id }) {
   const { issues } = data;
-  const [group, setGroup] = useState('module');
+  // Arriving from "Problems by priority" on the Overview (?cat=Critical):
+  // group by priority and start on the top problem of that category. The
+  // link used to set ?cat= that nothing read, so it just opened the list.
+  const [group, setGroup] = useState(cat ? 'priority' : 'module');
+  useEffect(() => { if (cat) setGroup('priority'); }, [cat]);
   const [closed, setClosed] = useState({});
-  const cur = issues.find((i) => String(i.id) === String(sel)) || issues[0];
+  const inCat = cat ? issues.filter((i) => i.category === cat).sort((a, b) => b.priority - a.priority) : [];
+  const cur = issues.find((i) => String(i.id) === String(sel)) || inCat[0] || issues[0];
   // Page rows for the selected issue only, fetched on demand (P2-07):
   // the dashboard no longer downloads every page of the crawl. Until the
   // fetch lands, rows show the URL alone, as they did for unmapped URLs.
@@ -456,6 +496,7 @@ function Issues({ data, sel, insp, go, id }) {
         <div className="toolbar"><span className="count-label">Group by</span>
           <div className="seg"><button className={group === 'module' ? 'on' : ''} onClick={() => setGroup('module')}>Module</button><button className={group === 'priority' ? 'on' : ''} onClick={() => setGroup('priority')}>Priority</button></div>
           <span className="count-label" style={{ marginLeft: 'auto' }}>{issues.length}</span></div>
+        {cat && <div className="toolbar filter-chip"><span className="count-label">{inCat.length ? `${plural(inCat.length, 'problem')} in ${cat}` : `No ${cat} problems in this crawl`}</span><button className="btn" onClick={() => go({ cat: null })}>Clear</button></div>}
         <div className="tree" onKeyDown={(e) => {
           const i = flat.findIndex((x) => x.id === cur.id);
           if (e.key === 'ArrowDown' && i < flat.length - 1) { go({ sel: flat[i + 1].id, insp: null }); e.preventDefault(); }
@@ -583,11 +624,22 @@ function Inspector({ id, url, go }) {
   const [tab, setTab] = useState('details');
   const [h, setH] = useState(null);
   const ref = useRef(null);
-  useEffect(() => { setD(null); api(`/api/crawls/${id}/url?u=${encodeURIComponent(url)}`).then(setD).catch((e) => setD({ error: e.message })); }, [id, url]);
+  // Moving the cursor with j / k while the inspector is open fires one
+  // request per row; only the newest may land, or a slow earlier response
+  // shows the details of a URL that is no longer selected.
+  useEffect(() => {
+    let stop = false;
+    setD(null);
+    api(`/api/crawls/${id}/url?u=${encodeURIComponent(url)}`).then((x) => { if (!stop) setD(x); }).catch((e) => { if (!stop) setD({ error: e.message }); });
+    return () => { stop = true; };
+  }, [id, url]);
+  const dragOff = useRef(null);
+  useEffect(() => () => dragOff.current?.(), []);
   const startDrag = (e) => {
     const parent = ref.current.parentElement.getBoundingClientRect();
     const move = (ev) => setH(Math.min(parent.height - 80, Math.max(120, parent.bottom - ev.clientY)));
-    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); dragOff.current = null; };
+    dragOff.current = up;
     window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); e.preventDefault();
   };
   const p = d?.page;
@@ -667,7 +719,7 @@ function Performance({ psi }) {
     const f = r.field || r.origin_field;
     return (f?.metrics || []).map((m) => ({ url: r.url, strategy: r.strategy, scope: r.field ? 'URL' : 'Origin', ...m, lab: r.lab?.score }));
   });
-  const opps = psi.filter((r) => r.lab).flatMap((r) => r.lab.opportunities.map((o) => ({ url: r.url, ...o })));
+  const opps = psi.filter((r) => r.lab).flatMap((r) => (r.lab.opportunities || []).map((o) => ({ url: r.url, ...o })));
   return (
     <div className="vsplit">
       <div className="toolbar"><span className="count-label">CrUX p75 over 28 days. Origin rows are used where a URL lacks its own field data.</span></div>
@@ -686,15 +738,16 @@ function Performance({ psi }) {
 function Gsc({ gsc, issues }) {
   const [tab, setTab] = useState('index');
   if (!gsc) return <p className="muted" style={{ padding: 12 }}>Search Console is not connected. Set GSC_SERVICE_ACCOUNT on the server and add the service account email as a user on the property.</p>;
-  const sd = issues.find((i) => i.key === 'striking-distance')?.evidence.queries || [];
-  const can = (issues.find((i) => i.key === 'cannibalization')?.evidence.queries || []).flatMap((q) => q.pages.map((p) => ({ query: q.query, total: q.impressions, ...p })));
+  const sd = issues.find((i) => i.key === 'striking-distance')?.evidence?.queries || [];
+  const can = (issues.find((i) => i.key === 'cannibalization')?.evidence?.queries || []).flatMap((q) => (q.pages || []).map((p) => ({ query: q.query, total: q.impressions, ...p })));
+  const inspections = gsc.inspections || [];
   return (
     <div className="vsplit">
-      <div className="tabs"><button className={tab === 'index' ? 'on' : ''} onClick={() => setTab('index')}>URL Inspection<span className="c">{gsc.inspections.length}</span></button>
+      <div className="tabs"><button className={tab === 'index' ? 'on' : ''} onClick={() => setTab('index')}>URL Inspection<span className="c">{inspections.length}</span></button>
         <button className={tab === 'sd' ? 'on' : ''} onClick={() => setTab('sd')}>Positions 11 to 20<span className="c">{sd.length}</span></button>
         <button className={tab === 'can' ? 'on' : ''} onClick={() => setTab('can')}>Cannibalization<span className="c">{can.length}</span></button>
         <span className="count-label" style={{ marginLeft: 'auto', alignSelf: 'center', paddingRight: 10 }}>{gsc.property}, {gsc.start} to {gsc.end}</span></div>
-      {tab === 'index' && <Grid rows={gsc.inspections} rowKey={(r) => r.url} active={false} cols={[{ key: 'url', label: 'URL', cls: 'u', cell: (r) => shortUrl(r.url) }, { key: 'verdict', label: 'Verdict' },
+      {tab === 'index' && <Grid rows={inspections} rowKey={(r) => r.url} active={false} cols={[{ key: 'url', label: 'URL', cls: 'u', cell: (r) => shortUrl(r.url) }, { key: 'verdict', label: 'Verdict' },
         { key: 'coverage_state', label: 'Coverage' }, { key: 'google_canonical', label: 'Google canonical', cls: 'u', cell: (r) => shortUrl(r.google_canonical || '') }, { key: 'last_crawl_time', label: 'Last crawl', cell: (r) => (r.last_crawl_time || '').slice(0, 10) }]} />}
       {tab === 'sd' && <Grid rows={sd} rowKey={(r, i) => i} active={false} cols={[{ key: 'query', label: 'Query' }, { key: 'page', label: 'URL', cls: 'u', cell: (r) => shortUrl(r.page) }, { key: 'position', label: 'Position', r: true }, { key: 'impressions', label: 'Impressions', r: true }]} />}
       {tab === 'can' && <Grid rows={can} rowKey={(r, i) => i} active={false} cols={[{ key: 'query', label: 'Query' }, { key: 'page', label: 'URL', cls: 'u', cell: (r) => shortUrl(r.page) }, { key: 'position', label: 'Position', r: true }, { key: 'impressions', label: 'Impr.', r: true }, { key: 'clicks', label: 'Clicks', r: true }]} />}
@@ -721,7 +774,7 @@ function Palette({ data, go, id, close }) {
     return () => { stop = true; clearTimeout(t); };
   }, [id, q]);
   const items = useMemo(() => {
-    const out = VIEWS.map(([k, l, key]) => ({ kind: 'View', title: l, hint: `g ${key}`, run: () => go({ view: k, sel: null, insp: null, q: null }) }));
+    const out = VIEWS.map(([k, l, key]) => ({ kind: 'View', title: l, hint: `g ${key}`, run: () => go({ view: k, sel: null, insp: null, q: null, cat: null }) }));
     out.push({ kind: 'Action', title: 'Download PDF report', run: () => window.open(`${API}/api/crawls/${id}/report.pdf`, '_blank') });
     out.push({ kind: 'Action', title: 'Designed PDF report (PDF Studio)', run: () => window.open(`${API}/api/crawls/${id}/report-designed.pdf?cover_style=swoosh-dark-2`, '_blank') });
     out.push({ kind: 'Action', title: 'Export developer task list (CSV)', run: () => { window.location.href = `${API}/api/crawls/${id}/tasks.csv`; } });
@@ -737,10 +790,10 @@ function Palette({ data, go, id, close }) {
   const run = (x) => { close(); x?.run(); };
   return (
     <div className="overlay" onMouseDown={close}>
-      <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="palette" role="dialog" aria-modal="true" aria-label="Command palette" onMouseDown={(e) => e.stopPropagation()}>
         <input autoFocus value={q} placeholder="Type a view, cause, problem, URL or action" onChange={(e) => { setQ(e.target.value); setI(0); }}
           onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') { setI(Math.min(list.length - 1, i + 1)); e.preventDefault(); }
+            if (e.key === 'ArrowDown') { setI(Math.max(0, Math.min(list.length - 1, i + 1))); e.preventDefault(); }
             if (e.key === 'ArrowUp') { setI(Math.max(0, i - 1)); e.preventDefault(); }
             if (e.key === 'Enter') run(list[i]);
             if (e.key === 'Escape') close();
@@ -756,11 +809,11 @@ function Palette({ data, go, id, close }) {
 }
 
 function Help({ close }) {
-  const keys = [['Ctrl K', 'Command palette: jump to any view, cause, problem or URL'], ['g o / g a / g c / g i / g u', 'Overview, ask AI, root causes, problems, URLs'], ['g t / g p / g s / g l', 'Templates, performance, Search Console, crawl log'],
+  const keys = [['Ctrl K', 'Command palette: jump to any view, cause, problem or URL'], ['g o / g a / g r / g k / g e', 'Overview, ask AI, AI review, internal links, content export'], ['g c / g i / g u', 'Root causes, problems, URLs'], ['g t / g p / g s / g l', 'Templates, performance, Search Console, crawl log'],
     ['j / k or arrows', 'Move the row cursor'], ['Enter', 'Open the URL inspector for the row'], ['Esc', 'Close the inspector or overlay'], ['/', 'Focus the URL filter'], ['e', 'Export the current URL grid as CSV'], ['?', 'This panel']];
   return (
     <div className="overlay" onMouseDown={close}>
-      <div className="help" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="help" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onMouseDown={(e) => e.stopPropagation()}>
         <h2 style={{ marginBottom: 8 }}>Keyboard</h2>
         <table><tbody>{keys.map(([k, v]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{v}</td></tr>)}</tbody></table>
         <h2 style={{ margin: '14px 0 8px' }}>URL filter fields</h2>

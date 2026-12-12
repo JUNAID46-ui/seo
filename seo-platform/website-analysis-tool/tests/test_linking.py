@@ -439,8 +439,16 @@ def test_migration_chains_from_current_head():
             revisions[f.name] = rev.group(1)
         if down:
             downs[f.name] = down.group(1)
-    others_down = {v for k, v in downs.items() if revisions.get(k) != "b7c4e2a91f05"}
-    prev_heads = {r for r in revisions.values() if r != "b7c4e2a91f05" and r not in others_down}
+    # Later migrations build on this one; leave them (and their links) out.
+    later, grew = {"b7c4e2a91f05"}, True
+    while grew:
+        grew = False
+        for k, d in downs.items():
+            if d in later and revisions.get(k) not in later:
+                later.add(revisions[k])
+                grew = True
+    others_down = {v for k, v in downs.items() if revisions.get(k) not in later}
+    prev_heads = {r for r in revisions.values() if r not in later and r not in others_down}
     assert len(prev_heads) == 1, f"expected one previous head, got {prev_heads}"
     prev_head = prev_heads.pop()
     assert f"down_revision: Union[str, None] = '{prev_head}'" in text

@@ -41,6 +41,10 @@ export default function PreviewPane({ doc, logo, onOpenPdf, busy }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
+  // Abort a preview request still in flight when the pane unmounts.
+  useEffect(() => () => { window.clearTimeout(timer.current); controller.current?.abort(); }, []);
+
+  const zi = ZOOMS.indexOf(zoom);
   const srcDoc = useMemo(() => (html ? html.replace('</head>', `<style>html{zoom:${zoom}}</style></head>`) : ''), [html, zoom]);
 
   return (
@@ -55,9 +59,9 @@ export default function PreviewPane({ doc, logo, onOpenPdf, busy }) {
         </span>
         <span className="canvas-spacer" />
         <div className="zoom" role="group" aria-label="Zoom">
-          <button onClick={() => setZoom(ZOOMS[Math.max(0, ZOOMS.indexOf(zoom) - 1)])} aria-label="Zoom out">−</button>
+          <button onClick={() => setZoom(ZOOMS[Math.max(0, zi - 1)])} disabled={zi <= 0} aria-label="Zoom out">−</button>
           <span>{Math.round(zoom * 100)}%</span>
-          <button onClick={() => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(zoom) + 1)])} aria-label="Zoom in">+</button>
+          <button onClick={() => setZoom(ZOOMS[Math.min(ZOOMS.length - 1, zi + 1)])} disabled={zi >= ZOOMS.length - 1} aria-label="Zoom in">+</button>
         </div>
         <button className="btn ghost sm" onClick={onOpenPdf} disabled={!!busy}>{busy === 'preview' ? 'Rendering…' : 'Exact PDF preview'}</button>
       </div>

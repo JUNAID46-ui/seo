@@ -194,7 +194,9 @@ def _stored_summary(crawl_id: int, factory, engine) -> dict | None:
             "cannibalization_top": [
                 {"group_id": g.group_id, "source": g.source, "confidence": g.confidence,
                  "shared_keyword": g.shared_keyword, "winner_url": g.winner_url}
-                for g in session.scalars(select(cannibalization_groups)
+                # execute(), not scalars(): scalars() returns only the first
+                # column (the int id), so g.group_id raised AttributeError.
+                for g in session.execute(select(cannibalization_groups)
                                          .where(cannibalization_groups.c.crawl_id == crawl_id)
                                          .order_by(cannibalization_groups.c.id).limit(3)).all()],
         }

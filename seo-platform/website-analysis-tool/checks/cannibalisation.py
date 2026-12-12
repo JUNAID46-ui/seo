@@ -194,6 +194,37 @@ def base_slug(url: str) -> str | None:
     return f"{parent}/{last}/" if parent else f"/{last}/"
 
 
+def _series_map(c: Ctx) -> dict[str, str]:
+    """URL -> series stem for pages that are parts of a numbered series.
+
+    /post-1/, /post-2/, /post-3/ with no plain /post/ page are parts of a
+    series (posts, chapters, tips), not CMS -2/-3 copies of one slug, so
+    they must not be grouped as a duplicate-slug set, collapsed into one
+    node, or flagged as cannibalising each other. A plain /slug/ page next
+    to /slug-2/ is still a copy set, even when a /slug-1/ also exists.
+    """
+    paths = {urlsplit(p["url"]).path.rstrip("/").lower() for p in c.html}
+    out = {}
+    for p in c.html:
+        path = urlsplit(p["url"]).path.rstrip("/").lower()
+        parent, _, last = path.rpartition("/")
+        m = SUFFIX.search(last)
+        if not m or not last[:m.start()]:
+            continue
+        stem = f"{parent}/{last[:m.start()]}"
+        if stem not in paths and f"{stem}-1" in paths:
+            out[p["url"]] = stem + "/"
+    return out
+
+
+def _node_key(url: str, series: dict) -> str | None:
+    """De-duplication key: the base slug, except for series parts, which
+    stay separate pages."""
+    if url in series:
+        return urlsplit(url).path.rstrip("/").lower() + "/"
+    return base_slug(url)
+
+
 def _has_numbered_suffix(url: str) -> bool:
     """True when the URL's last segment ends in -2, -3, ... (never -1)."""
     last = urlsplit(url).path.rstrip("/").lower().rpartition("/")[2]
@@ -284,10 +315,11 @@ def _same_topic_clusters(c: Ctx, excluded_urls: set[str], verdicts: dict) -> lis
     """
     nodes = []  # (page, word set)
     seen_bases = set()
+    series = _series_map(c)
     for p in c.html:
         if p["url"] in excluded_urls:
             continue
-        base = base_slug(p["url"])
+        base = _node_key(p["url"], series)
         if not base or base in seen_bases:
             continue
         seen_bases.add(base)
@@ -307,6 +339,9 @@ def _same_topic_clusters(c: Ctx, excluded_urls: set[str], verdicts: dict) -> lis
         for j in range(i + 1, len(nodes)):
             if _is_archive(nodes[i][0]["url"]) != _is_archive(nodes[j][0]["url"]):
                 continue  # archive-vs-page pairs belong to tag-page-cannibalisation only
+            si, sj = series.get(nodes[i][0]["url"]), series.get(nodes[j][0]["url"])
+            if si and si == sj:
+                continue  # part 1 and part 2 of one series are meant to be separate pages
             a, b = nodes[i][1], nodes[j][1]
             shared = len(a & b)
             if shared and shared / len(a | b) >= TOPIC_JACCARD:
@@ -338,7 +373,10 @@ def _same_topic_clusters(c: Ctx, excluded_urls: set[str], verdicts: dict) -> lis
 def _duplicate_slug_sets(c: Ctx, verdicts: dict) -> list[dict]:
     """Numbered-copy slug sets (-2/-3 on the same slug). See module docstring."""
     groups = defaultdict(list)
+    series = _series_map(c)
     for p in c.html:
+        if p["url"] in series:
+            continue  # part of a numbered series, not a copy
         base = base_slug(p["url"])
         if base:
             groups[base].append(p)
@@ -373,8 +411,9 @@ def _tag_page_pairs(c: Ctx) -> list[dict]:
     archives = []  # (page, word set)
     pages = []
     seen_bases: set[str] = set()
+    series = _series_map(c)
     for p in c.html:
-        base = base_slug(p["url"])
+        base = _node_key(p["url"], series)
         if not base or base in seen_bases:
             continue
         seen_bases.add(base)

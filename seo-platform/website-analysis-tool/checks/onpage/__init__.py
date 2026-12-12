@@ -508,7 +508,7 @@ def run(c: Ctx):
     alt_pages = [p for p in html if any(i.get("alt") is None for i in p["images"])]
     alt_n = sum(1 for p in html for i in p["images"] if i.get("alt") is None)
     if alt_n:
-        c.add(key="img-alt", module="On-page", title=f"{alt_n} images without alt text on {len(alt_pages)} pages", impact=2, effort=2,
+        c.add(key="img-alt", module="On-page", title=f"{alt_n} image{'s' if alt_n != 1 else ''} without alt text on {len(alt_pages)} page{'s' if len(alt_pages) != 1 else ''}", impact=2, effort=2,
               detail="Alt text helps image search and screen readers.", fix="Describe meaningful images, use alt=\"\" for decorative ones.", pages=[p["url"] for p in alt_pages])
     dim = [p for p in html if any(not i.get("w") or not i.get("h") for i in p["images"])]
     if dim:
@@ -561,7 +561,7 @@ def run(c: Ctx):
         first = {}
         for p, f in ph:
             first.setdefault(p["url"], f.get("match") or f.get("kind"))
-        c.add(key="placeholder-content", module="On-page", title=f"Placeholder content is live on {len(ph_pages)} pages", impact=4, effort=1,
+        c.add(key="placeholder-content", module="On-page", title=f"Placeholder content is live on {len(ph_pages)} page{'s' if len(ph_pages) != 1 else ''}", impact=4, effort=1,
               detail="Visitors see lorem ipsum filler text or other unfinished placeholder copy instead of real content. Placeholder text on a live page reads as an unfinished site, and Google can index it.",
               fix="Delete the placeholder block, or replace it with finished copy written for that page. Search the templates for 'lorem' to find the shared block.",
               pages=ph_pages, evidence={u: first[u] for u in ph_pages[:30]})

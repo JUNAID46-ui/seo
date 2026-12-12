@@ -1,0 +1,11 @@
+# Keep secrets and local installs out of the image.
+.env
+vendor
+node_modules
+.phpunit.result.cache
+storage/logs/*
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/app/rag/vectors.sqlite
+bootstrap/cache/*.php

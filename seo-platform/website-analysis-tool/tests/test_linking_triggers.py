@@ -239,6 +239,25 @@ def test_analyze_then_status_then_recommendations(setup):
     assert r.json()["db_counts"]["url_classifications"] == 6
 
 
+def test_status_with_cannibalization_groups(setup):
+    """Regression: the status summary listed cannibalization groups with
+    session.scalars(), which returns only the int id, so a crawl with
+    any cannibalization group made GET /linking answer 500 and the
+    dashboard's Internal links page (and its exports) broke."""
+    from checks.linking.store import cannibalization_groups
+    r = setup.client.post(f"/api/crawls/{setup.crawl_id}/linking/analyze", headers=_auth())
+    assert r.status_code == 200, r.text
+    setup.session.execute(cannibalization_groups.insert().values(
+        crawl_id=setup.crawl_id, group_id="crawl-1", source="crawl-only",
+        confidence="Likely", shared_keyword="blog", winner_url="https://example.com/blog"))
+    setup.session.commit()
+    r = setup.client.get(f"/api/crawls/{setup.crawl_id}/linking", headers=_auth())
+    assert r.status_code == 200, r.text
+    top = r.json()["summary"]["cannibalization_top"]
+    assert {"group_id": "crawl-1", "source": "crawl-only", "confidence": "Likely",
+            "shared_keyword": "blog", "winner_url": "https://example.com/blog"} in top
+
+
 def test_export_xlsx_200_five_sheets(setup):
     # No prior analyze: the download runs the analysis itself.
     r = setup.client.get(f"/api/crawls/{setup.crawl_id}/linking/export.xlsx", headers=_auth())

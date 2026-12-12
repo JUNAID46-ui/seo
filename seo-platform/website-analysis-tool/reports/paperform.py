@@ -48,12 +48,12 @@ def build_sections(s, crawl_id: int) -> tuple[dict, list[dict]]:
 
     # 1. Summary
     cov = by_key.get("crawl-coverage")
-    body = [f"We crawled **{t['crawled']} URLs** on {site.domain}. {t['indexable']} of them can appear in Google. "
+    body = [f"We crawled **{t['pages']} URLs** on {site.domain}. {t['indexable']} of them can appear in Google. "
             f"We found **{len(issues)} problems**, and they trace back to **{len(causes)} underlying causes**. "
             f"The {min(5, len(causes))} causes at the top of this report account for {d['top_solves']} of the problems, and most of them are fixed in one place.",
             "", "::: kpis",
             f"{d['health'] if d['health'] is not None else 'n/a'} | Health score | out of 100",
-            f"{t['crawled']} | URLs crawled | {t['indexable']} indexable",
+            f"{t['pages']} | URLs crawled | {t['indexable']} indexable",
             f"{len(issues)} | Problems | {counts.get('Critical', 0)} critical",
             f"{len(causes)} | Root causes | fix these first", ":::"]
     if cov:
@@ -157,7 +157,7 @@ def generate(s, crawl_id: int, opts: dict) -> bytes:
     d, sections = build_sections(s, crawl_id)
     site, crawl = d["site"], d["crawl"]
     form = {
-        "category": "seo", "title": f"Technical SEO audit: {site.domain}"[:150], "subtitle": f"Crawl of {d['totals']['crawled']} URLs with root cause analysis",
+        "category": "seo", "title": f"Technical SEO audit: {site.domain}"[:150], "subtitle": f"Crawl of {d['totals']['pages']} URLs with root cause analysis",
         "template_id": opts.get("template_id") or "northstar", "accent": opts.get("accent") or "#1F4BD8", "cover_style": opts.get("cover_style") or "template",
         "chart_palette": opts.get("chart_palette") or "brand", "typography": opts.get("typography") or "Modern Sans",
         "orientation": "portrait", "paper": opts.get("paper") or "A4", "status": opts.get("status") or "none",
